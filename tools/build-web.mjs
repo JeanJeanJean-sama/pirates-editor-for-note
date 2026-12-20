@@ -26,8 +26,13 @@ for (const f of ['web.js', 'webapp.js']) copyFileSync(join(WEB, f), join(OUT, 'a
 // env.js は本体の指紋が決まってから書く（下の 3.）
 
 // 2. index.html（拡張機能のダッシュボードをWeb版向けに変換）
+// v1.0.0：読み込んでよいものの決まり（CSP）。スクリプトはこのサイトのファイルだけ（埋め込みのスクリプト・eval は動かない）。
+// 通信はこのサイトと note.com（コメントの再確認）だけ。画像は https の見出し画像・選んだ写真（blob・data）まで
+const CSP_APP = ["default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline'", "img-src 'self' data: blob: https:", "connect-src 'self' https://note.com", "font-src 'self' data:", "worker-src 'self'", "manifest-src 'self'", "object-src 'none'", "base-uri 'none'", "form-action 'none'", "frame-src 'none'"].join('; ');
+const cspMeta = (policy) => `<meta http-equiv="Content-Security-Policy" content="${policy}">`;
 let html = readFileSync(join(SRC, 'dashboard.html'), 'utf8');
 const must = (from, to) => { if (!html.includes(from)) throw new Error(`dashboard.html に「${from}」が見つかりません`); html = html.replace(from, to); };
+must('<meta charset="utf-8">', `<meta charset="utf-8">\n${cspMeta(CSP_APP)}`);
 must('<link rel="stylesheet" href="dashboard.css">', [
   '<meta name="theme-color" content="#1e56a0">',
   '<meta name="description" content="自分のnoteの数値を記録・分析する道具（Web版）。note公式のサービスではありません。">',
@@ -58,8 +63,6 @@ must('<script src="guide.js"></script>', '<script src="app/guide.js"></script>')
 must('<script src="bodies.js"></script>', '<script src="app/bodies.js"></script>');
 must('<script src="enlist-draw.js"></script>', '<script src="app/enlist-draw.js"></script>');
 must('<script src="perks.js"></script>', '<script src="app/perks.js"></script>\n<script src="app/webapp.js"></script>');
-// 過去の記録を埋める（v0.7.1 ストア公開記念の特典・将来の有料機能）は拡張機能版だけ。Web版には入れない
-must('<script src="backfill.js"></script>\n<script src="backfill-ui.js"></script>\n', '');
 must('<script src="theme-boot.js"></script>', '<script src="app/theme-boot.js"></script>');
 must(`<h1>Pirates' Editor for note <span class="meta">Pen</span></h1>`, `<h1>Pirates' Editor for note <span class="meta">Pen Web</span></h1>`);
 writeFileSync(join(OUT, 'index.html'), html);
@@ -91,11 +94,16 @@ const loader = `(()=>{var s=document.createElement('script');s.nonce=(document.q
 const bookmarklet = 'javascript:' + loader;
 writeFileSync(join(OUT, 'bookmarklet.txt'), bookmarklet);
 writeFileSync(join(OUT, 'app', 'env.js'), readFileSync(join(WEB, 'env.js'), 'utf8').replace('__VERSION__', VERSION).replace('__COLLECTOR__', COLLECTOR_ID));
-const install = readFileSync(join(WEB, 'install.template.html'), 'utf8').replace("/*__BOOKMARKLET__*/''", JSON.stringify(bookmarklet)).replace("/*__BOOKMARKLET_FULL__*/''", JSON.stringify(fullBookmarklet));
+let install = readFileSync(join(WEB, 'install.template.html'), 'utf8').replace("/*__BOOKMARKLET__*/''", JSON.stringify(bookmarklet)).replace("/*__BOOKMARKLET_FULL__*/''", JSON.stringify(fullBookmarklet));
+// 登録のしかたのページの埋め込みのスクリプトは、中身の指紋（sha256）で許す（ほかの埋め込みは動かない）
+const inline = install.match(/<script>([\s\S]*?)<\/script>/);
+if (!inline) throw new Error('install.template.html に埋め込みのスクリプトが見つかりません');
+const inlineHash = `'sha256-${createHash('sha256').update(inline[1]).digest('base64')}'`;
+install = install.replace('<meta charset="utf-8">', `<meta charset="utf-8">\n${cspMeta(["default-src 'self'", `script-src ${inlineHash}`, "style-src 'self' 'unsafe-inline'", "img-src 'self' data:", "connect-src 'none'", "object-src 'none'", "base-uri 'none'", "form-action 'none'", "frame-src 'none'"].join('; '))}`);
 writeFileSync(join(OUT, 'install.html'), install);
 
 // 4. その他
-copyFileSync(join(WEB, 'privacy.html'), join(OUT, 'privacy.html'));
+writeFileSync(join(OUT, 'privacy.html'), readFileSync(join(WEB, 'privacy.html'), 'utf8').replace('<meta charset="utf-8">', `<meta charset="utf-8">\n${cspMeta(["default-src 'self'", "script-src 'none'", "style-src 'self' 'unsafe-inline'", "img-src 'self' data:", "object-src 'none'", "base-uri 'none'", "form-action 'none'"].join('; '))}`));
 copyFileSync(join(WEB, 'manifest.webmanifest'), join(OUT, 'manifest.webmanifest'));
 writeFileSync(join(OUT, 'sw.js'), readFileSync(join(WEB, 'sw.js'), 'utf8').replace('__VERSION__', VERSION));
 for (const f of readdirSync(join(WEB, 'icons'))) copyFileSync(join(WEB, 'icons', f), join(OUT, 'icons', f));

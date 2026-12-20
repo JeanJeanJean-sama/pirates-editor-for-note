@@ -154,7 +154,9 @@ table.grid { width: 100%; border-collapse: collapse; font-size: 13px; }
 .ameta { font-size: 12px; color: var(--muted); margin: 2px 0 8px; }
 .mrow { display: grid; grid-template-columns: 64px 1fr 72px 64px; gap: 10px; align-items: center; margin: 4px 0; font-size: 12px; }
 .mlabel { color: var(--text-2); font-size: 12px; line-height: 1.2; overflow-wrap: anywhere; }
-.mlabel.long { font-size: 10.5px; }
+.mlabel.long { font-size: 10.5px; white-space: nowrap; }
+/* v1.0.0：「インプレッション」が2行に折り返さないように、長い名前のあるカードだけ左の欄を広げる（略さず小さい文字で1行） */
+.acard:has(.mlabel.long) .mrow { grid-template-columns: 86px 1fr 72px 64px; }
 .mbar { position: relative; height: 10px; background: var(--track); border-radius: 5px; }
 .mbar.none { background: none; }
 .mbar .fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 5px; }
@@ -214,7 +216,7 @@ html[data-theme="king"] #tab-map { --q-tr: #4cc27d; --q-br: #ff7b72; --q-tl: #5f
 .color-row input[type="color"] { width: 40px; height: 28px; padding: 0 2px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); cursor: pointer; }
 .color-row .color-warn { font-size: 12px; flex-basis: 100%; }
 .color-row .color-warn:empty { display: none; }
-@media (max-width: 640px) { .mrow { grid-template-columns: 48px 1fr 56px 48px; gap: 6px; } }
+@media (max-width: 640px) { .mrow { grid-template-columns: 48px 1fr 56px 48px; gap: 6px; } .acard:has(.mlabel.long) .mrow { grid-template-columns: 74px 1fr 56px 48px; } .mlabel.long { font-size: 9px; } }
 .mini .mbar-fill.like { fill: var(--c-like); }
 
 /* ---------- 拡張機能版 / Web版の出し分け ---------- */
@@ -745,11 +747,6 @@ html[data-theme="king"], html[data-theme="demon"] { --cal-posted: #4d9be6; --cal
 .about-list { margin: 6px 0 0; padding-left: 1.2em; }
 .about-list li { margin: 3px 0; }
 
-/* v0.7.1 過去の記録を埋める（拡張機能版だけ） */
-#backfillCard .bf-status p { margin: 6px 0; }
-#backfillCard .bf-status .warn { font-size: 13px; }
-#backfillCard .bf-sum { margin: 6px 0 8px; padding-left: 1.2em; font-size: 13px; }
-#backfillCard .bf-sum li { margin: 2px 0; overflow-wrap: anywhere; }
 
 /* v0.7.2 魔王軍入隊証：小さく表示し、押すと大きく */
 .enlist-thumb { display: block; width: 100%; max-width: 380px; margin: 0 auto; padding: 0; border: 0; background: none; cursor: zoom-in; border-radius: 6px; }

@@ -77,9 +77,14 @@ export function answer(model, v, opts = {}) {
  *  log：graphql の問い合わせ（{ at, vars, token, stale }）と、note.com の通信の道
  */
 export async function installFakeNote(ctx, model, opts = {}) {
-  const o = { septBug: true, floorDays: 30, tokenTtl: null, urlname: model.urlname, followers: 12, ...opts };
-  const log = { gql: [], paths: [], tokens: 0 };
-  let token = 'tok-0', used = 0;
+  // v1.0.0：jwt＝本物と同じ形の印（期限 exp・ログインしていない人用 gu を中に持つ）。jwtTtlMs＝最初の印の期限までの時間（取り直した印は本物と同じ30分）。
+  //   loggedOut＝ログインしていない（印は gu、current_user と印の取り直しは 401）。印の取り直し POST /api/v3/graphql/auth は log.auth に数える
+  const o = { septBug: true, floorDays: 30, tokenTtl: null, urlname: model.urlname, followers: 12, jwt: false, jwtTtlMs: 30 * 60e3, loggedOut: false, pageCookie: true, rejectStale: false, userGone: false, ...opts };
+  //   pageCookie＝ページを読み込むと新しい印になる（false なら印の取り直しでだけ）。rejectStale＝古い印は 0件ではなく 401。userGone＝current_user が 401
+  const log = { gql: [], paths: [], tokens: 0, auth: 0, posts: [] };
+  const b64 = (x) => Buffer.from(JSON.stringify(x)).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const mkTok = (n) => (o.jwt || o.loggedOut ? `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64({ n, exp: Math.floor((Date.now() + (n === 0 ? o.jwtTtlMs : 30 * 60e3)) / 1000), ...(o.loggedOut ? { gu: true } : {}) })}.sig${n}` : `tok-${n}`);
+  let token = mkTok(0), used = 0;
   const json = (route, body) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
   await ctx.route('https://graphql.note.com/**', (route) => {
     const req = route.request();
@@ -87,8 +92,9 @@ export async function installFakeNote(ctx, model, opts = {}) {
     const v = body.variables || {};
     const auth = (req.headers().authorization || '').replace(/^Bearer /, '');
     used++;
-    const stale = auth !== token || (o.tokenTtl != null && used > o.tokenTtl);
+    const stale = o.loggedOut || auth !== token || (o.tokenTtl != null && used > o.tokenTtl);
     log.gql.push({ at: Date.now(), vars: v, token: auth, stale });
+    if (stale && o.rejectStale) return route.fulfill({ status: 401, contentType: 'application/json', body: '{"errors":[{"message":"unauthorized"}]}' });
     if (!/dashboardNoteListConnection/.test(body.query || '')) return json(route, { data: {} });
     let edges = stale ? [] : answer(model, v, o);
     const off = Number(v.after || 0), first = v.first || 100;
@@ -99,15 +105,23 @@ export async function installFakeNote(ctx, model, opts = {}) {
   await ctx.route('https://note.com/**', (route) => {
     const u = new URL(route.request().url());
     log.paths.push(u.pathname);
-    if (u.pathname === '/api/v2/current_user') return json(route, { data: { urlname: o.urlname, nickname: 'にせのアカウント', follower_count: o.followers } });
+    if (route.request().method() !== 'GET') log.posts.push(u.pathname);
+    if (u.pathname === '/api/v3/graphql/auth' && route.request().method() === 'POST') {
+      log.auth++;
+      if (o.loggedOut) return route.fulfill({ status: 401, contentType: 'application/json', body: '{}' });
+      token = mkTok(++log.tokens); used = 0;
+      return route.fulfill({ status: 201, contentType: 'application/json', headers: { 'set-cookie': `note_gql_auth_token=${token}; Domain=.note.com; Path=/` }, body: '{}' });
+    }
+    if (u.pathname === '/api/v2/current_user') return o.loggedOut || o.userGone ? route.fulfill({ status: 401, contentType: 'application/json', body: '{"error":{"code":"unauthorized"}}' }) : json(route, { data: { urlname: o.urlname, nickname: 'にせのアカウント', follower_count: o.followers } });
     if (u.pathname.startsWith('/api/v3/notices') || /note_comments$/.test(u.pathname)) return json(route, { data: [], next_page: null });
     if (u.pathname.startsWith('/api/')) return json(route, { data: { notices: [], comments: [], contents: [], isLastPage: true, is_last_page: true, last_page: true } });
     // ページを読み込むと新しいログインの印になる
-    token = `tok-${++log.tokens}`; used = 0;
+    if (!o.pageCookie) return route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><html><head><title>note</title></head><body><p>にせの note</p></body></html>' });
+    token = mkTok(++log.tokens); used = 0;
     return route.fulfill({ status: 200, contentType: 'text/html', headers: { 'set-cookie': `note_gql_auth_token=${token}; Domain=.note.com; Path=/` }, body: '<!doctype html><html><head><title>note</title></head><body><p>にせの note</p></body></html>' });
   });
   await ctx.addCookies([{ name: 'note_gql_auth_token', value: token, domain: '.note.com', path: '/' }]);
-  return { log, model, opts: o, setAccount: (u) => { o.urlname = u; } };
+  return { log, model, opts: o, setAccount: (u) => { o.urlname = u; }, token: () => token, expire: async () => { token = mkTok(++log.tokens); used = 0; } };
 }
 
 /** その日の正しい記録（Pen の新しい形）。CUSTOM の値。extra：足す項目 */

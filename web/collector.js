@@ -7,6 +7,7 @@
  *   （# の後ろはサーバーに送られない。GitHub にもどこにも届かない）
  * ・前回どこまで確認したかは、note.com 側のブラウザ保存領域（localStorage）に覚えておく
  * ・認証トークンは note との通信にだけ使い、Web版にも渡さない
+ *   （期限は30分。切れそうなときは note の画面と同じ窓口 POST /api/v3/graphql/auth で取り直す。v1.0.0）
  * ============================================================ */
 const APP_URL = '__PEN_APP_URL__';
 // 読み込まれたファイル名から、本体の指紋を知る（最初に同期的に読む必要がある）
@@ -54,20 +55,55 @@ async function getJson(path) {
   for (let i = 1; i <= 3; i++) {
     const res = await throttled(() => fetch(path, { credentials: 'include', headers: { Accept: 'application/json' } }));
     if (res.ok) return res.json();
-    if ([401, 403, 404].includes(res.status) || i === 3) throw new Error(`HTTP ${res.status}`);
+    if (res.status === 401) throw new Error('NOT_LOGGED_IN'); // v1.0.0：ログインしていない
+    if ([403, 404].includes(res.status) || i === 3) throw new Error(`HTTP ${res.status}`);
     await sleep(2000 * i);
   }
 }
 const token = () => { const m = document.cookie.match(/(?:^|;\s*)note_gql_auth_token=([^;]+)/); return m ? decodeURIComponent(m[1]) : null; };
-async function gql(query, variables) {
+/* v1.0.0：印（JWT）の期限（exp）と「ログインしていない人用」の印（gu）だけを読む。値はどこにも出さない（拡張機能の content.js と同じ） */
+function tokenInfo(t) {
+  try {
+    const part = String(t).split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+    const p = JSON.parse(atob(part + '==='.slice((part.length + 3) % 4)));
+    return { exp: typeof p.exp === 'number' ? p.exp * 1000 : null, guest: p.gu === true };
+  } catch (_) { return { exp: null, guest: false }; }
+}
+const isGuestToken = () => { const t = token(); return !!t && tokenInfo(t).guest; };
+/** 無い・期限まで2分を切った・force のときは、note の画面と同じ窓口（POST /api/v3/graphql/auth。中身なし）で取り直す */
+let lastRenewAt = 0;
+async function ensureToken(force = false) {
+  const cur = token();
+  if (cur && tokenInfo(cur).guest) throw new Error('NOT_LOGGED_IN');
+  // 取り直したばかり（1分以内）なら、期限が近くてもそのまま使う（取り直しを繰り返さないため）
+  if (!force && cur) { const { exp } = tokenInfo(cur); if (exp === null || exp - Date.now() > 2 * 60e3 || Date.now() - lastRenewAt < 60e3) return cur; }
+  lastRenewAt = Date.now();
+  const res = await throttled(() => fetch('/api/v3/graphql/auth', { method: 'POST', credentials: 'include', headers: { 'x-requested-with': 'XMLHttpRequest' } }));
+  if (res.status === 401 || res.status === 403) throw new Error('NOT_LOGGED_IN');
+  if (!res.ok) throw new Error(`ログインの印を取り直せませんでした（HTTP ${res.status}）`);
+  for (const ms of [0, 200, 500, 1000]) {
+    if (ms) await sleep(ms);
+    const t = token();
+    if (!t || (t === cur && force)) continue;
+    if (tokenInfo(t).guest) throw new Error('NOT_LOGGED_IN');
+    return t;
+  }
   const t = token();
   if (!t) throw new Error('NOT_LOGGED_IN');
+  return t;
+}
+async function gql(query, variables) {
+  let t = await ensureToken();
+  let renewed = false;
   let last = '';
   for (let i = 1; i <= 4; i++) {
     const res = await throttled(() => fetch(GQL_URL, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json', authorization: `Bearer ${t}` }, body: JSON.stringify({ query, variables }) }));
     const j = await res.json().catch(() => null);
     if (res.ok && j && j.data) return j.data;
-    if (res.status === 401 || res.status === 403) throw new Error('NOT_LOGGED_IN');
+    if (res.status === 401 || res.status === 403) {
+      if (renewed) throw new Error('NOT_LOGGED_IN');
+      renewed = true; t = await ensureToken(true); i--; continue; // 断られたら1回だけ取り直してやり直す
+    }
     last = `HTTP ${res.status}`;
     if (i < 4) await sleep(2000 * 2 ** (i - 1));
   }
@@ -86,8 +122,15 @@ const LIST_QUERY = `query PenWebList($unit: DashboardPeriodUnit!, $date: Datetim
 /* v0.7.1：累計は CUSTOM（2014/4/1〜その日）で聞く（拡張機能の content.js と同じ。note の ALL は崩れることがあるため） */
 const CUSTOM_FROM = '2014-04-01T00:00:00.000Z';
 const CUSTOM_FIX_FROM = '2026-10-01'; // この日からの、ALL で記録した日を直す
-/** 記事一覧（数値つき）。day を過去の日にすると「その日の終わり時点の累計」（v0.6.2 M） */
+/** 記事一覧（数値つき）。day を過去の日にすると「その日の終わり時点の累計」（v0.6.2 M）。
+ * 0件で返ったら、ログインの印が古い可能性があるので、1回だけ取り直して読み直す（v1.0.0） */
 async function listFor(day) {
+  const r = await listOnce(day);
+  if (r.items.length) return r;
+  await ensureToken(true);
+  return listOnce(day);
+}
+async function listOnce(day) {
   const today = day;
   const items = [];
   let after = null, statUpdatedAt = null;
@@ -209,7 +252,7 @@ async function main() {
   try {
     ui.set('noteの準備を待っています…');
     for (let i = 0; i < 20 && !token(); i++) await sleep(1000);
-    if (!token()) throw new Error('noteにログインしてから実行してください（ログイン済みなら、noteのトップページを開き直してからもう一度）。');
+    if (!token() || isGuestToken()) throw new Error('NOT_LOGGED_IN');
 
     let st = {};
     try { st = JSON.parse(localStorage.getItem(STATE_KEY) || '{}'); } catch (_) { st = {}; }
@@ -217,7 +260,7 @@ async function main() {
 
     ui.set('自分の情報を確認中…');
     const cu = (await getJson('/api/v2/current_user')).data;
-    if (!cu || !cu.urlname) throw new Error('noteにログインしてから実行してください。');
+    if (!cu || !cu.urlname) throw new Error('NOT_LOGGED_IN');
     const me = { urlname: cu.urlname, nickname: cu.nickname || cu.urlname, followerCount: cu.follower_count ?? null };
     // 記録するアカウントの確認（v0.6.0 ⑫）：前に記録したアカウントと違えば、何も取得しない
     const remembered = String(st.account || st.urlname || '').toLowerCase();
@@ -233,7 +276,7 @@ async function main() {
 
     ui.set('記事の数値を取得中…');
     const snapshot = await collectSnapshot(me);
-    if (!snapshot.items.length) throw new Error('記事一覧が空で返ってきました。noteのページを読み込み直してから、もう一度「Penで記録」を押してください（ログインの印が古くなっている可能性があります）。');
+    if (!snapshot.items.length) throw new Error('記事一覧が空で返ってきました（ログインの印を取り直しても0件でした）。noteのページを読み込み直してから、もう一度「Penで記録」を押してください。');
     if (ui.state.cancelled) return;
 
     // v0.6.2 M：前の日の記録を「その日の終わり」の数字に直す（確定）。
@@ -246,9 +289,8 @@ async function main() {
     st.finalSent = st.finalSent || [];
     let cands = st.recDays.filter((d) => d < snapshot.date);
     if (!st.finalInit) { for (let i = 1; i <= 14; i++) cands.push(addDays(snapshot.date, -i)); st.finalInit = true; }
-    // noteが「その日の終わり時点の累計」を正しく返すのは直近の約1か月だけ（2026/10/1 に本物で確かめた）。28日より前の日は確定しない
-    const minD = addDays(snapshot.date, -28);
-    cands = [...new Set(cands)].filter((d) => d >= minD && !st.finalSent.includes(d)).sort().reverse().slice(0, 10);
+    // v1.0.0：28日より前の日は確定しない、の制限は外した（CUSTOM で聞く今は要らない。拡張機能の content.js と同じ）
+    cands = [...new Set(cands)].filter((d) => !st.finalSent.includes(d)).sort().reverse().slice(0, 10);
     // v0.7.1：10/1 から昨日までの日を、1回だけ CUSTOM で送る（Web版の側で、ALL で記録した日だけ直す。記録のない日は作らない）。1回に10日まで
     if (!st.customQueue) { st.customQueue = []; for (let d = CUSTOM_FIX_FROM; d < snapshot.date; d = addDays(d, 1)) st.customQueue.push(d); }
     const fixNow = st.customQueue.filter((d) => !cands.includes(d)).sort().reverse().slice(0, 10);
@@ -355,7 +397,8 @@ async function main() {
     localStorage.setItem(STATE_KEY, JSON.stringify(st));
     location.href = `${APP_URL}#pen=${encoded}`;
   } catch (e) {
-    ui.set(`❌ ${e.message}`);
+    // v1.0.0：ログインしていないときは、エラーではなく案内だけ
+    ui.set(String(e && e.message).includes('NOT_LOGGED_IN') ? 'noteにログインしてから「Penで記録」を押してください（ログイン済みなら、noteのトップページを開き直してからもう一度）。' : `❌ ${e.message}`);
     ui.buttons([['閉じる', ui.close]]);
   }
 }

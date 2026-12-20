@@ -654,7 +654,7 @@ const PenPeriods = (() => {
     const rows = g.cur.items.map((i) => ({ i, x: g.items.get(i.key) })).filter((o) => o.x && o.x.d && o.x.d[k] > 0)
       .sort((a, b) => b.x.d[k] - a.x.d[k] || b.x.d.pv - a.x.d.pv).slice(0, 10);
     list.innerHTML = rows.length
-      ? rows.map(({ i, x }) => `<li><div class="rrow"><span class="rtitle"><a href="${esc(i.url)}" target="_blank" rel="noopener">${esc(i.title)}</a>${x.isNew ? '<span class="tag">期間中に公開</span>' : ''}</span><span class="rnum">${['imp', 'pv', 'like', 'comment'].map((m) => `<span class="rn">${SHORT[m]} ${signed(x.d[m])}</span>`).join('')}</span></div></li>`).join('')
+      ? rows.map(({ i, x }) => `<li><div class="rrow"><span class="rtitle"><a ${hrefAttr(i.url)} target="_blank" rel="noopener">${esc(i.title)}</a>${x.isNew ? '<span class="tag">期間中に公開</span>' : ''}</span><span class="rnum">${['imp', 'pv', 'like', 'comment'].map((m) => `<span class="rn">${SHORT[m]} ${signed(x.d[m])}</span>`).join('')}</span></div></li>`).join('')
       : `<li class="meta">この期間に${SHORT[k]}が増えた記事はありません。</li>`;
   }
 

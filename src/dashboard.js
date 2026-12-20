@@ -11,6 +11,10 @@ const fmt = (n) => (n == null || Number.isNaN(n) ? '–' : Number(n).toLocaleStr
 const pct = (n) => (n == null || !Number.isFinite(n) ? '–' : `${(n * 100).toFixed(1)}%`);
 const signed = (n) => (n == null ? '–' : n > 0 ? `+${fmt(n)}` : n < 0 ? `−${fmt(-n)}` : '±0');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+/** v1.0.0：リンクにしてよいのは https:// で始まるものだけ（javascript: などを開かないため）。それ以外は '' */
+const safeUrl = (u) => { const s = String(u ?? '').trim(); return /^https:\/\//i.test(s) ? s : ''; };
+/** <a> の href の属性。https:// でなければ属性を付けない（リンクにならず、文字だけになる） */
+const hrefAttr = (u) => { const s = safeUrl(u); return s ? `href="${esc(s)}"` : ''; };
 const fmtDate = (iso) => { if (!iso) return '–'; const d = new Date(iso); return Number.isNaN(d.getTime()) ? '–' : `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`; };
 const fmtDateTime = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? '–' : `${fmtDate(iso)} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 const jpDateTime = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? '–' : `${d.getMonth() + 1}月${d.getDate()}日 ${d.getHours()}時${String(d.getMinutes()).padStart(2, '0')}分`; };
@@ -243,7 +247,7 @@ function renderGrowth(cur, prev, span) {
   const rows = cur.items.map((i) => ({ ...i, d: i.pv - ((prevMap.get(i.key) || {}).pv || 0), dl: i.like - ((prevMap.get(i.key) || {}).like || 0) }))
     .filter((i) => i.d > 0).sort((a, b) => b.d - a.d).slice(0, 10);
   list.innerHTML = rows.length
-    ? rows.map((r) => `<li><span class="num">PV ${signed(r.d)}　スキ ${signed(r.dl)}</span><a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.title)}</a></li>`).join('')
+    ? rows.map((r) => `<li><span class="num">PV ${signed(r.d)}　スキ ${signed(r.dl)}</span><a ${hrefAttr(r.url)} target="_blank" rel="noopener">${esc(r.title)}</a></li>`).join('')
     : '<li class="meta">前回からPVが増えた記事はありません。</li>';
 }
 
@@ -271,7 +275,7 @@ function renderArticles() {
   $$('#articleTable th').forEach((th) => th.setAttribute('aria-sort', th.dataset.sort === key ? (dir > 0 ? 'ascending' : 'descending') : 'none'));
   const dcell = (v) => `<td class="${v > 0 ? 'up' : v < 0 ? 'down' : ''}">${v == null ? '–' : signed(v)}</td>`;
   tbody.innerHTML = rows.map((r) => `<tr>
-    <td class="l"><a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.title)}</a></td>
+    <td class="l"><a ${hrefAttr(r.url)} target="_blank" rel="noopener">${esc(r.title)}</a></td>
     <td>${fmtDate(r.publishedAt)}</td><td>${fmt(r.imp)}</td><td>${fmt(r.pv)}</td>${dcell(r.dpv)}
     <td>${fmt(r.like)}</td>${dcell(r.dlike)}<td>${fmt(r.comment)}</td><td>${pct(r.ctr)}</td><td>${pct(r.likeRate)}</td></tr>`).join('');
 }
@@ -305,7 +309,7 @@ function renderComments() {
   if (lc) lc.textContent = lastCheck ? `最後にコメントを確かめた時刻：${fmtDateTime(new Date(lastCheck).toISOString())}` : 'まだコメントを確かめていません';
   $('#threadList').innerHTML = threads.length ? threads.map((t) => `<div class="item ${S.dismissed[dk(t)] ? 'dismissed' : ''}">
       <div class="body"><div class="who">${esc(t.by)}・${fmtDateTime(t.at)}</div>
-      <p class="text"><a href="${esc(t.url)}" target="_blank" rel="noopener">${esc(t.title)}</a> で、あなたの返信にさらに返信が来ています${t.rootKey ? '' : '<span class="tag">次の確認で判定し直します</span>'}</p></div>
+      <p class="text"><a ${hrefAttr(t.url)} target="_blank" rel="noopener">${esc(t.title)}</a> で、あなたの返信にさらに返信が来ています${t.rootKey ? '' : '<span class="tag">次の確認で判定し直します</span>'}</p></div>
       <button class="btn small" data-dismiss="${esc(dk(t))}">${S.dismissed[dk(t)] ? '未対応に戻す' : '確認済み'}</button></div>`).join('')
     : '<p class="meta">ありません。</p>';
   const mm = $('#mineRepliesMeta');
@@ -314,11 +318,11 @@ function renderComments() {
   const ml = $('#mineRepliesList');
   if (ml) ml.innerHTML = mineReplies.length ? mineReplies.map((t) => `<div class="item ${S.dismissed[dk(t)] ? 'dismissed' : ''}">
       <div class="body"><div class="who">${esc(t.lastByName || t.by || '')}・${fmtDateTime(t.lastAt || t.at)}</div>
-      <p class="text"><a href="${esc(openUrl(t))}" target="_blank" rel="noopener">${esc(t.title || 'noteで開く')}</a> で、あなたのコメントに返信が来ています</p></div>
+      <p class="text"><a ${hrefAttr(openUrl(t))} target="_blank" rel="noopener">${esc(t.title || 'noteで開く')}</a> で、あなたのコメントに返信が来ています</p></div>
       <button class="btn small" data-dismiss="${esc(dk(t))}">${S.dismissed[dk(t)] ? '未確認に戻す' : '確認済み'}</button></div>`).join('')
     : '<p class="meta">ありません。</p>';
   $('#unrepliedList').innerHTML = groups.length ? groups.map((g) => `<div class="group">
-      <div class="group-title"><a href="${esc(g.url)}" target="_blank" rel="noopener">${esc(g.title)}</a></div>
+      <div class="group-title"><a ${hrefAttr(g.url)} target="_blank" rel="noopener">${esc(g.title)}</a></div>
       ${g.items.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')).map((c) => `<div class="item ${S.dismissed[c.commentKey] ? 'dismissed' : ''}">
         <div class="body"><div class="who">${esc(c.by)}・${fmtDateTime(c.createdAt)}${c.creatorLiked ? '<span class="tag">スキ済み</span>' : ''}${c.likeCount ? `<span class="tag">スキ ${fmt(c.likeCount)}</span>` : ''}</div>
         <p class="text">${esc(c.excerpt)}</p></div>
@@ -343,7 +347,7 @@ function renderComments() {
     const replies = g.activity.filter((a) => a.kind === 'reply').length;
     const likes = g.activity.filter((a) => a.kind === 'like').length;
     return `<div class="group">
-      <div class="group-title"><a href="${esc(g.url)}" target="_blank" rel="noopener">${esc(g.title || g.url)}</a> <span class="meta">@${esc(g.author)}</span></div>
+      <div class="group-title"><a ${hrefAttr(g.url)} target="_blank" rel="noopener">${esc(g.title || g.url)}</a> <span class="meta">@${esc(g.author)}</span></div>
       <div class="who" style="padding-left:12px">${g.last ? `最近の動き: ${fmtDateTime(g.last)}` : ''}${replies ? `<span class="tag">返信 ${replies}</span>` : ''}${likes ? `<span class="tag">スキ ${likes}</span>` : ''}</div>
       ${g.comments.map((c) => `<div class="item"><div class="body"><div class="who">${fmtDateTime(c.createdAt)}${c.replyCount ? `<span class="tag">返信 ${c.replyCount}件</span>` : ''}${c.creatorReplied ? '<span class="tag">著者が返信</span>' : ''}</div><p class="text">${esc(c.excerpt)}</p></div></div>`).join('')}
       ${!g.comments.length ? '<div class="item"><div class="body"><p class="text meta">コメント本文は、この記事を開くと記録されます。</p></div></div>' : ''}
@@ -459,8 +463,9 @@ async function importBackup(file) {
   // v0.6.2 C：復元の前に、今の記録のバックアップを勧める
   const has = PenData.count() > 0;
   // v0.7.1：過去の記録を埋めたあとに復元すると、埋めた正しい日が、ファイルの中の古い数字で上書きされることがある
+  // （1.0.0 で「過去の記録を埋める」は無くなった。埋めた印 backfillDone は残っているので、注意だけ出す）
   const filled = has && (await NDB.kvGet('backfillDone', null));
-  const filledNote = filled ? `\n⚠ このブラウザでは「過去の記録を埋める」を済ませています。${PenBackup.isMove(dump) ? '引っ越し用ファイル' : 'バックアップ'}を復元すると、埋めた正しい日が、ファイルの中の${PenBackup.isMove(dump) ? 'β版の' : '古い'}記録で上書きされることがあります。復元したあとで、もう一度「過去の記録を埋める」を押すと直ります（β版から移るときは、復元を先に、埋めるのはあとにするのがおすすめです）。` : '';
+  const filledNote = filled ? `\n⚠ このブラウザでは「過去の記録を埋める」（0.7.1〜0.8.0 の特典）を済ませています。${PenBackup.isMove(dump) ? '引っ越し用ファイル' : 'バックアップ'}を復元すると、埋めた正しい日が、ファイルの中の${PenBackup.isMove(dump) ? 'β版の' : '古い'}記録で上書きされることがあり、埋め直すことはできません。埋めた日を残したいときは、復元をやめてください。` : '';
   const choice = await penAsk({
     title: PenBackup.isMove(dump) ? 'β版からの引っ越し' : 'バックアップから復元',
     text: `${PenBackup.isMove(dump) ? 'β版の引っ越し用ファイル' : 'バックアップ'}（${fmtDateTime(dump.exportedAt)} 作成）を読み込みます。同じ日付の記録は上書きされ、それ以外は残ります。${filledNote}${has ? '\n念のため、今の記録を ⬇ バックアップしてから復元しますか？' : ''}`,

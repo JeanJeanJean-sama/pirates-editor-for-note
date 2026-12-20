@@ -28,9 +28,75 @@ function toast(text, isError) {
   el._t = setTimeout(() => { el.hidden = true; }, 6000);
 }
 
+/* ---------- v1.0.0：受け取ったデータの中身を確かめる ----------
+ * 「#pen=…」は誰でも作れるので、ブックマークレットが作る形のものだけを取り込む。
+ * 形・型・長さ・日付の書き方を見て、リンク（url など）は https:// で始まるものだけを許す。合わなければ何も取り込まない */
+const PAYLOAD_MAX_CHARS = 30e6; // 受け取った文字の長さの上限（記事が数千本でも収まる大きさ）
+const URL_FIELDS = new Set(['url', 'noteUrl', 'link', 'eyecatch', 'absoluteUrl']);
+const BAD_FIELDS = new Set(['__proto__', 'constructor', 'prototype']);
+const isDay = (v) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
+const isCount = (v) => v == null || (typeof v === 'number' && Number.isFinite(v) && v >= 0);
+/** 全体をたどって、型・長さ・リンクを確かめる。合わなければ理由 */
+function walkPayload(v, depth = 0, name = '') {
+  if (depth > 10) return '入れ子が深すぎる';
+  if (v === null || typeof v === 'boolean') return '';
+  if (typeof v === 'number') return Number.isFinite(v) ? '' : `${name} が数ではない`;
+  if (typeof v === 'string') {
+    if (v.length > 20000) return `${name} が長すぎる`;
+    if (URL_FIELDS.has(name) && v !== '' && !/^https:\/\//i.test(v)) return `${name} が https:// で始まっていない`;
+    return '';
+  }
+  if (Array.isArray(v)) {
+    if (v.length > 100000) return `${name} の数が多すぎる`;
+    for (const x of v) { const why = walkPayload(x, depth + 1, name); if (why) return why; }
+    return '';
+  }
+  if (typeof v === 'object') {
+    const keys = Object.keys(v);
+    if (keys.length > 300) return `${name} の項目が多すぎる`;
+    for (const k of keys) {
+      if (BAD_FIELDS.has(k)) return `使えない項目（${k}）がある`;
+      const why = walkPayload(v[k], depth + 1, k);
+      if (why) return why;
+    }
+    return '';
+  }
+  return `${name} の型が違う`;
+}
+/** ブックマークレットが作る形か。合えば ''、合わなければ理由（テストで直接呼べる） */
+function checkPayload(d) {
+  if (!d || typeof d !== 'object' || Array.isArray(d)) return '形が違う';
+  if (d.app !== 'pen-web') return 'Penのデータではない';
+  if (d.v !== undefined && d.v !== 1) return '知らない版の形';
+  const why = walkPayload(d);
+  if (why) return why;
+  const me = d.me, sn = d.snapshot;
+  if (!me || typeof me.urlname !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(me.urlname)) return 'アカウントの名前が無い・形が違う';
+  if (me.nickname != null && typeof me.nickname !== 'string') return '表示名の形が違う';
+  if (!isCount(me.followerCount)) return 'フォロワー数の形が違う';
+  if (!sn || typeof sn !== 'object' || !isDay(sn.date) || !Array.isArray(sn.items)) return '毎日の記録の形が違う';
+  if (!isCount(sn.followerCount)) return '毎日の記録のフォロワー数の形が違う';
+  for (const i of sn.items) {
+    if (!i || typeof i !== 'object' || typeof i.key !== 'string' || !/^[0-9A-Za-z_-]{0,40}$/.test(i.key)) return '記事のキーの形が違う';
+    if (!['imp', 'pv', 'like', 'comment', 'sales'].every((k) => isCount(i[k]))) return '記事の数字の形が違う';
+    if (i.title != null && typeof i.title !== 'string') return '記事の題名の形が違う';
+  }
+  for (const k of ['unreplied', 'myComments', 'threads', 'finals', 'logs', 'threadReplies']) if (d[k] != null && !Array.isArray(d[k])) return `${k} の形が違う`;
+  for (const f of d.finals || []) {
+    if (!f || !isDay(f.date) || !Array.isArray(f.cols) || !Array.isArray(f.rows)) return '確定の記録の形が違う';
+    if (!f.rows.every((r) => Array.isArray(r) && r.length === f.cols.length)) return '確定の記録の行の形が違う';
+  }
+  for (const t of d.threads || []) if (!t || typeof t.noteKey !== 'string' || !Array.isArray(t.items || [])) return 'やり取りの判定の形が違う';
+  for (const l of d.logs || []) if (!l || !['info', 'warn', 'error'].includes(l.level) || typeof l.message !== 'string') return '動作ログの形が違う';
+  if (d.perk != null && (typeof d.perk !== 'object' || Array.isArray(d.perk))) return '称号の確認の形が違う';
+  if (d.lookAt != null && !isCount(d.lookAt)) return '時刻の形が違う';
+  return '';
+}
+
 async function importFromHash() {
   const m = location.hash.match(/^#pen=([A-Za-z0-9_-]+)$/);
   if (!m) return;
+  if (m[1].length > PAYLOAD_MAX_CHARS) { history.replaceState(null, '', location.pathname + location.search); toast('受け取ったデータが大きすぎるので、取り込みませんでした。', true); return; }
   history.replaceState(null, '', location.pathname + location.search); // データをURLに残さない
   let data;
   try {
@@ -39,7 +105,13 @@ async function importFromHash() {
     toast(`データを読み込めませんでした（${e.message}）。もう一度「Penで記録」をタップしてください。`, true);
     return;
   }
-  if (!data || data.app !== 'pen-web' || !data.me || !data.snapshot) { toast('Penのデータではありませんでした。', true); return; }
+  const bad = checkPayload(data);
+  if (bad) {
+    await PenStore.appendLog('warn', `受け取ったデータの中身が「Penで記録」の形と違ったので、何も取り込みませんでした（${bad}）`);
+    await load();
+    toast(`Penのデータではありませんでした（${bad}）。何も取り込んでいません。`, true);
+    return;
+  }
 
   // 記録するアカウントの確認（v0.6.0 ⑫）：違うアカウントのデータは何も取り込まない
   const chk = await PenStore.checkAccount(data.me);
@@ -53,7 +125,13 @@ async function importFromHash() {
   const custom = data.via === 'custom'; // v0.7.1 のブックマークレット（CUSTOM で取った数字）
   const st = (r) => PenStore.stamp(r, acc);
   await PenStore.saveMe(data.me);
-  await PenStore.saveSnapshot(st(data.snapshot));
+  // v1.0.0：おかしな答え（記事数が大きく減った・PV が減った）は記録しない（store.js の oddCheck）。ほかのものは取り込む
+  let refused = '';
+  try { await PenStore.saveSnapshot(st(data.snapshot)); } catch (e) {
+    if (!/^ODD_ANSWER:/.test(String(e && e.message))) throw e;
+    refused = String(e.message).replace(/^ODD_ANSWER:\s*/, '');
+    await PenStore.appendLog('warn', `noteの答えが前の記録と比べておかしかったので、今日の記録はしませんでした（${refused}）。次に「Penで記録」を押したときに、もう一度聞きます`);
+  }
   if (data.unreplied && data.unreplied.length) await PenStore.saveUnreplied(data.unreplied.map(st));
   if (data.myComments && data.myComments.length) await PenStore.saveMyComments(data.myComments.map(st));
   // v0.6.2 M：前の日の記録の確定（Web版に記録がある日だけ。記録のない日は作らない）
@@ -83,13 +161,14 @@ async function importFromHash() {
   for (const t of data.threads || []) await PenStore.saveThreads(t.noteKey, t.items); // v0.6.2 J：やり取りの判定の結果
   if (data.perk) await NDB.kvSet('perk', data.perk);
   for (const l of data.logs || []) await PenStore.appendLog(l.level, l.message);
-  await PenStore.appendLog('info', `記録を取り込みました（${data.snapshot.items.length}記事）`);
+  if (!refused) await PenStore.appendLog('info', `記録を取り込みました（${data.snapshot.items.length}記事）`);
   await requestPersist();
   await load();
   if (window.PenPerks) await window.PenPerks.reload();
   await NDB.kvSet('collectorOutdated', !!(data.cid && self.PEN_COLLECTOR && data.cid !== self.PEN_COLLECTOR));
   showCollectorNotice();
-  toast(`記録しました（${data.snapshot.items.length}記事${data.unreplied ? `、コメント確認 ${data.unreplied.length}記事` : ''}）`);
+  if (refused) toast(`noteの答えがおかしかったので、今日の記録はしませんでした（${refused}）。少し時間をおいて、もう一度「Penで記録」を押してください。`, true);
+  else toast(`記録しました（${data.snapshot.items.length}記事${data.unreplied ? `、コメント確認 ${data.unreplied.length}記事` : ''}）`);
 }
 
 /* ---------- 永続ストレージ ---------- */

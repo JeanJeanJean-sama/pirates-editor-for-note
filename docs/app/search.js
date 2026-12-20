@@ -138,7 +138,7 @@ const PenSearch = (() => {
           <span class="meta">${esc(jstDay(d.publishedAt) || '–')}</span>
           ${[...where].map((w) => `<span class="tag">${WHERE[w]}</span>`).join('')}
           ${d.text == null ? '<span class="tag muted">本文は未記録（タイトル・投稿日だけが対象）</span>' : ''}
-          <a class="meta" href="${esc(d.url)}" target="_blank" rel="noopener">noteで開く ↗</a></div>
+          <a class="meta" ${hrefAttr(d.url)} target="_blank" rel="noopener">noteで開く ↗</a></div>
         ${snippet ? `<p class="s-snip">${esc(snippet.before)}<mark>${esc(snippet.hit)}</mark>${esc(snippet.after)}</p>` : ''}
         ${d.hashtags && d.hashtags.length ? `<p class="s-tags">${d.hashtags.map((t) => `<span>#${esc(t)}</span>`).join(' ')}</p>` : ''}
       </li>`).join('') || '<li class="meta">見つかりませんでした。</li>';

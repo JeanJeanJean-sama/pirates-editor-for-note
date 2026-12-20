@@ -2,6 +2,7 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>プライバシー — Pirates' Editor for note（Web版）</title>
 <link rel="icon" href="icons/icon-192.png">
@@ -12,7 +13,7 @@
 <header class="top"><div class="brand"><span class="logo" aria-hidden="true"><img src="icons/pen-logo.svg" alt=""></span><div><h1>プライバシー</h1><p class="sub">Pirates' Editor for note（Web版）</p></div></div></header>
 <main>
   <div class="card">
-    <p class="meta">最終更新日：2026年10月7日</p>
+    <p class="meta">最終更新日：2026年12月19日</p>
     <p>Pirates' Editor for note（略称 Pen）は、作者ジァン=サマー（Jean=Summer）が個人で作っている道具です。note公式のサービスではありません（note株式会社とは関係ありません）。</p>
     <h2>取得する情報</h2>
     <p>ブックマークレット「Penで記録」を note.com のページで実行したときに、<b>利用者本人の</b>次の情報をnoteから取得します。</p>
@@ -31,7 +32,8 @@
     <h2>保存場所と受け渡し</h2>
     <p>取得した情報は、Web版Penを開いている<b>利用者のブラウザ内にだけ</b>保存します。ブックマークレットからWeb版への受け渡しは、URLの「#」より後ろにデータを入れて行います。この部分はブラウザからサーバーへ送られないため、開発者やGitHubを含む外部には一切送信されません。Web版は受け取った直後にURLからデータを消します。</p>
     <p>ブックマークレットは、実行するたびにこのサイト（GitHub Pages）からPenのプログラムを読み込みます。このときサイトに届くのは、通常のページ表示と同じ情報（プログラムのファイルを求める通信）だけで、あなたのnoteのデータは含まれません。読み込む本体は、登録したコードに書かれた指紋（SRI）と一致するものだけが実行されます。</p>
-    <p>noteの認証用の情報は、noteとの通信にだけ使い、保存もWeb版への受け渡しもしません。</p>
+    <p>noteの認証用の情報は、noteとの通信にだけ使い、保存もWeb版への受け渡しもしません。noteの統計を読むためのログインの印（期限は約30分）が無いとき・期限が近いとき・断られたときは、noteの画面と同じ窓口（<code>POST https://note.com/api/v3/graphql/auth</code>。送る中身はありません）で取り直します。noteへ送る書き込みは、この取り直しだけです（記事・コメント・フォローなどは書き換えません）。</p>
+    <p>受け取ったデータは、「Penで記録」が作る形かどうか（項目・数字・日付の書き方、リンクが https:// で始まるか）を確かめてから取り込みます。形が違えば、何も取り込みません。</p>
     <p>前回どこまで確認したか（記事ごとのコメント数・コメントのやり取りの判定・通知をどこまで読んだかなど）と、前に記録したアカウントのIDは、note.com 側のブラウザ保存領域に記録します。</p>
     <h2>第三者への提供</h2>
     <p>ありません。アクセス解析や広告のツールも使っていません。</p>

@@ -13,6 +13,7 @@
  *    b. 通知（自分のコメントへの返信・スキ）から、コメントした記事を記録（12時間ごと）
  *
  * ・認証トークン（Cookie: note_gql_auth_token）は note との通信にだけ使い、保存も外部送信もしない
+ *   （期限は30分。切れそうなときは note の画面と同じ窓口 POST /api/v3/graphql/auth で取り直す。v1.0.0）
  * ・note へのリクエストは必ず 1 秒以上あける
  * ============================================================ */
 (() => {
@@ -34,25 +35,6 @@
   const GQL_URL = 'https://graphql.note.com/graphql';
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  /* 長く動かすとき（過去の記録を埋める）の待ち方：タブが裏にあると、ページの setTimeout は1分に1回ほどまで遅らされる（Chrome の省電力）。
-   * 小さな作業用の部品（Worker）の中の時計は遅らされないので、そちらで待つ（作れなければ、ふつうの setTimeout）。2026/10/1 に note.com で確かめた */
-  let wtimer = null; // null：まだ試していない、false：使えない、関数：使える
-  function startWorkerTimer() {
-    wtimer = false;
-    try {
-      const w = new Worker(URL.createObjectURL(new Blob(['onmessage=(e)=>setTimeout(()=>postMessage(e.data.id),e.data.ms)'], { type: 'text/javascript' })));
-      const wait = new Map(); let seq = 0;
-      w.onmessage = (e) => { const f = wait.get(e.data); wait.delete(e.data); if (f) f(); };
-      w.onerror = () => { wtimer = false; for (const f of wait.values()) f(); wait.clear(); };
-      const fn = (t) => new Promise((r) => { const id = ++seq; wait.set(id, r); w.postMessage({ id, ms: t }); });
-      // 返事が来ることを確かめてから使う（ページの決まりで Worker が動かないこともある）
-      const id = ++seq; wait.set(id, () => { wtimer = fn; }); w.postMessage({ id, ms: 0 });
-    } catch (_) { wtimer = false; }
-  }
-  function wsleep(ms) {
-    if (wtimer === null) startWorkerTimer();
-    return typeof wtimer === 'function' ? wtimer(ms) : sleep(ms);
-  }
   const send = (type, payload) => chrome.runtime.sendMessage({ type, payload });
   const log = (level, message) => send('LOG', { level, message }).catch(() => {});
   const noteKeyOf = (url) => (String(url).match(/\/n\/(n[0-9a-z]+)/i) || [])[1] || '';
@@ -60,9 +42,9 @@
 
   /* ---------- note への通信（1秒間隔を強制） ---------- */
   let lastRequestAt = 0;
-  async function throttled(fn, gap = INTERVAL_MS) {
-    const wait = lastRequestAt + Math.max(INTERVAL_MS, gap) - Date.now();
-    if (wait > 0) await (gap > INTERVAL_MS ? wsleep(wait) : sleep(wait));
+  async function throttled(fn) {
+    const wait = lastRequestAt + INTERVAL_MS - Date.now();
+    if (wait > 0) await sleep(wait);
     try { return await fn(); } finally { lastRequestAt = Date.now(); }
   }
 
@@ -70,7 +52,9 @@
     for (let i = 1; i <= tries; i++) {
       const res = await throttled(() => fetch(path, { credentials: 'include', headers: { Accept: 'application/json' } }));
       if (res.ok) return res.json();
-      if (res.status === 404 || res.status === 401 || res.status === 403) throw new Error(`HTTP ${res.status} ${path}`);
+      // v1.0.0：401 は「ログインしていない」。動作ログにエラーを書かずに静かに終わる
+      if (res.status === 401) throw new Error(`NOT_LOGGED_IN（HTTP 401 ${path}）`);
+      if (res.status === 404 || res.status === 403) throw new Error(`HTTP ${res.status} ${path}`);
       if (i < tries) await sleep(2000 * i);
       else throw new Error(`HTTP ${res.status} ${path}`);
     }
@@ -81,19 +65,65 @@
     return m ? decodeURIComponent(m[1]) : null;
   }
 
-  async function gql(query, variables, tries = 4, gap = INTERVAL_MS) {
-    const token = gqlToken();
-    if (!token) throw new Error('NOT_LOGGED_IN');
+  /* v1.0.0：ログインの印（JWT）の中身のうち、期限（exp）と「ログインしていない人用」の印（gu）だけを読む。値はどこにも出さない */
+  function tokenInfo(token) {
+    try {
+      const part = String(token).split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+      const p = JSON.parse(atob(part + '==='.slice((part.length + 3) % 4)));
+      return { exp: typeof p.exp === 'number' ? p.exp * 1000 : null, guest: p.gu === true };
+    } catch (_) { return { exp: null, guest: false }; }
+  }
+  const isGuestToken = () => { const t = gqlToken(); return !!t && tokenInfo(t).guest; };
+  const REFRESH_BEFORE_MS = 2 * 60e3; // 印の期限は30分（2026/11/7 に本物で確かめた）。期限の2分前には取り直す
+  const AUTH_PATH = '/api/v3/graphql/auth';
+  /**
+   * ダッシュボードを読むための印を用意する。無い・期限まで2分を切った・ログインしていない人用・force のときは、
+   * note の画面と同じ窓口（POST /api/v3/graphql/auth。中身なし）で取り直す。
+   * 拡張機能から note に送る POST は、この取り直しだけ（書き換えはしない。2026/12/19 方針を変えた）
+   */
+  let lastRenewAt = 0;
+  async function ensureToken(force = false) {
+    const cur = gqlToken();
+    if (cur && tokenInfo(cur).guest) throw new Error('NOT_LOGGED_IN');
+    if (!force && cur) {
+      const { exp } = tokenInfo(cur);
+      // 取り直したばかり（1分以内）なら、期限が近くてもそのまま使う（取り直しを繰り返さないため）
+      if (exp === null || exp - Date.now() > REFRESH_BEFORE_MS || Date.now() - lastRenewAt < 60e3) return cur;
+    }
+    lastRenewAt = Date.now();
+    const res = await throttled(() => fetch(AUTH_PATH, { method: 'POST', credentials: 'include', headers: { 'x-requested-with': 'XMLHttpRequest' } }));
+    if (res.status === 401 || res.status === 403) throw new Error('NOT_LOGGED_IN');
+    if (!res.ok) throw new Error(`ログインの印を取り直せませんでした（HTTP ${res.status}）`);
+    // 新しい印は Cookie で届く。書き込まれるまで少し待つことがある
+    for (const ms of [0, 200, 500, 1000]) {
+      if (ms) await sleep(ms);
+      const t = gqlToken();
+      if (!t || (t === cur && force)) continue;
+      if (tokenInfo(t).guest) throw new Error('NOT_LOGGED_IN');
+      return t;
+    }
+    const t = gqlToken();
+    if (!t) throw new Error('NOT_LOGGED_IN');
+    return t;
+  }
+
+  async function gql(query, variables, tries = 4) {
+    let token = await ensureToken();
+    let renewed = false;
     let last = '';
     for (let i = 1; i <= tries; i++) {
       const res = await throttled(() => fetch(GQL_URL, {
         method: 'POST',
-        headers: { 'content-type': 'application/json', accept: 'application/json', authorization: `Bearer ${gqlToken() || token}` },
+        headers: { 'content-type': 'application/json', accept: 'application/json', authorization: `Bearer ${token}` },
         body: JSON.stringify({ query, variables }),
-      }), gap);
+      }));
       const json = await res.json().catch(() => null);
       if (res.ok && json && json.data) return json.data;
-      if (res.status === 401 || res.status === 403) throw new Error('NOT_LOGGED_IN');
+      if (res.status === 401 || res.status === 403) {
+        // 断られたら1回だけ取り直してやり直す
+        if (renewed) throw new Error('NOT_LOGGED_IN');
+        renewed = true; token = await ensureToken(true); i--; continue;
+      }
       last = `HTTP ${res.status} ${(json && json.errors || []).map((e) => e.message).join(', ')}`;
       if (i < tries) await sleep(2000 * 2 ** (i - 1));
     }
@@ -120,8 +150,15 @@
   /** その日（日本時間の日付）の終わり時点の累計を聞く変数 */
   const listVars = (day) => ({ unit: 'CUSTOM', date: CUSTOM_FROM, endDate: `${day}T00:00:00.000Z`, order: 'PUBLISHED_DATE_DESC', first: 100 });
 
-  /** 記事一覧（数値つき）を読む。毎日の記録・記録の確定・6時間ごとのコメント数の確認（K）・過去の記録を埋める で使う */
-  async function fetchList(day, vars = listVars, gap = INTERVAL_MS) {
+  /** 記事一覧（数値つき）を読む。毎日の記録・記録の確定・6時間ごとのコメント数の確認（K）で使う。
+   * 0件で返ったら、ログインの印が古い可能性があるので、1回だけ印を取り直して読み直す（v1.0.0） */
+  async function fetchList(day, vars = listVars) {
+    const r = await fetchListOnce(day, vars);
+    if (r.items.length) return r;
+    await ensureToken(true);
+    return fetchListOnce(day, vars);
+  }
+  async function fetchListOnce(day, vars) {
     const today = day || jstToday();
     const items = [];
     let after = null;
@@ -129,7 +166,7 @@
     for (let page = 0; page < 50; page++) {
       const v = vars(today);
       if (after) v.after = after;
-      const data = await gql(LIST_QUERY, v, gap > INTERVAL_MS ? 3 : 4, gap);
+      const data = await gql(LIST_QUERY, v);
       const conn = data.dashboardNoteListConnection;
       statUpdatedAt = statUpdatedAt || (data.dashboardStatLastUpdatedTimes && data.dashboardStatLastUpdatedTimes.noteStatLastUpdatedAt) || null;
       for (const e of conn.edges || []) {
@@ -148,8 +185,8 @@
 
   async function collectSnapshot(me) {
     const { today, items, statUpdatedAt } = await fetchList();
-    // ログインの印が古いと、エラーにならずに記事が0件で返る（2026/10/1 に本物で確かめた）。0件の記録は作らない
-    if (!items.length) throw new Error('記事一覧が空で返ってきたので、今日の記録はしませんでした（noteのログインの印が古くなっている可能性があります。noteのページを読み込み直すと記録されます）');
+    // ログインの印が古いと、エラーにならずに記事が0件で返る（2026/10/1 に本物で確かめた）。印を取り直しても0件なら、記録は作らない
+    if (!items.length) throw new Error('記事一覧が空で返ってきたので、今日の記録はしませんでした（ログインの印を取り直しても0件でした。次にnoteを開いたときに、もう一度聞きます）');
     const sum = (k) => items.reduce((a, i) => a + i[k], 0);
     const snapshot = {
       date: today,
@@ -160,7 +197,12 @@
       items,
       via: 'custom', // v0.7.1：CUSTOM で取った印（項目を足すだけ）
     };
-    await send('SAVE_SNAPSHOT', { snapshot });
+    const res = await send('SAVE_SNAPSHOT', { snapshot });
+    // v1.0.0：おかしな答え（記事数が大きく減った・PV が減った）は記録しない（store.js の oddCheck）。次に開いたときにもう一度聞く
+    if (res && res.ok === false) {
+      if (!/^ODD_ANSWER:/.test(String(res.error))) throw new Error(String(res.error || '記録に失敗しました'));
+      snapshot.refused = String(res.error).replace(/^ODD_ANSWER:\s*/, '');
+    }
     return snapshot;
   }
 
@@ -531,7 +573,7 @@
     return new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
   }
 
-  /** note のページが読み込み時に認証トークンを用意するので、最大20秒待つ（拡張機能からは発行しない） */
+  /** note のページが読み込み時に認証トークンを用意するので、最大20秒待つ（期限が近いときの取り直しは ensureToken） */
   async function waitForToken(timeoutMs = 20000) {
     const until = Date.now() + timeoutMs;
     while (!gqlToken() && Date.now() < until) await sleep(1000);
@@ -543,10 +585,9 @@
    * まだ確定していない過去の記録の日を、1回に最大30日分、その値に直す。今日の記録は確定しない。
    * noteの集計の時刻（noteStatLastUpdatedAt）が、確定したい日の次の日（日本時間）になっていなければ、次の記録のときに回す。 */
   const FINAL_MAX_DAYS = 30;
-  // noteが「その日の終わり時点の累計」を正しく返すのは直近の約1か月だけ（それより前の日は、エラーにならずに範囲のいちばん古い日の値が返る。
-  // 2026/10/1 に本物で確かめた）。余裕を見て、28日より前の日は確定しない
-  const FINAL_SAFE_DAYS = 28;
-  const addDaysJ = (d, n) => { const t = new Date(`${d}T00:00:00Z`); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); };
+  // v1.0.0：古い日の制限（28日より前の日は確定しない）は外した。28日は ALL（全期間）の崩れを見て決めた値で、
+  // CUSTOM で聞く今は要らない（0.7.1 の特典で、約300日前まで CUSTOM で正しく取れることを本物で確かめた）。
+  // 念のため、その日より後に公開した記事が入っていたら確定しない（下の確かめ）は残す
   const FINAL_WAIT_MS = 30 * 60e3; // 集計が進んでいなかったときは、30分は問い合わせない
   const CUSTOM_FIX_FROM = '2026-10-01'; // この日から、ALL で記録した日を直す（v0.7.1）
   const jstDateOf = (iso) => { const t = new Date(iso).getTime(); return Number.isNaN(t) ? '' : new Date(t + 9 * 3600e3).toISOString().slice(0, 10); };
@@ -554,7 +595,7 @@
   async function finalizePast(state, snap) {
     const s = state.settings;
     if (!s.autoCollect || s.finalizePrev === false) return null;
-    const { dates } = await send('FINAL_CANDIDATES', { today: jstToday(), max: FINAL_MAX_DAYS, minDate: addDaysJ(jstToday(), -FINAL_SAFE_DAYS) });
+    const { dates } = await send('FINAL_CANDIDATES', { today: jstToday(), max: FINAL_MAX_DAYS });
     if (!dates || !dates.length) return null;
     // 集計の時刻の手がかり：今記録したばかりならその時刻、30分以内に「まだ」と分かっていればその時刻
     let stat = (snap && snap.statUpdatedAt) || null;
@@ -631,9 +672,10 @@
 
   let running = false;
   async function run({ force = false } = {}) {
-    if (running || bfRunning) return;
+    if (running) return;
     running = true;
     if (!(await waitForToken())) { running = false; return; } // 未ログイン、またはトークン未発行のページ
+    if (isGuestToken()) { running = false; return; } // v1.0.0：ログインしていない人用の印。何も問い合わせずに終わる
     let locked = false;
     try {
       const { state } = await send('GET_STATE');
@@ -667,7 +709,8 @@
       let snap = null;
       if (needSnapshot) {
         snap = await collectSnapshot(me);
-        log('info', `毎日の記録をしました（${snap.items.length}記事）`);
+        if (snap.refused) log('warn', `noteの答えが前の記録と比べておかしかったので、今日の記録はしませんでした（${snap.refused}）。次にnoteを開いたときに、もう一度聞きます`);
+        else log('info', `毎日の記録をしました（${snap.items.length}記事）`);
       }
 
       // v0.7.1：10月からの誤った記録を、CUSTOM で直す（前の日の確定より先に）
@@ -717,98 +760,11 @@
       if (locked) { holding = false; await send('RELEASE_LOCK').catch(() => {}); }
       send('RUN_DONE').catch(() => {});
       running = false;
-      setTimeout(() => { runBackfill().catch(() => {}); }, 0); // 過去の記録を埋めている途中なら、続きから（v0.7.1。try の中で return しても必ず）
-    }
-  }
-
-  /* ---------- 過去の記録を埋める（v0.7.1 ストア公開記念の特典。backfill.js） ----------
-   * 画面で「始める」を押すと、このタブ（note.com）で、日ごとに「2014/4/1〜その日」の累計（CUSTOM）を 1.2秒以上あけて取る。
-   * 取った日は Pen の中（まだ記録は変えない）に置き、全部取れたら照合する。書き込みは画面で「埋める」を押したとき。
-   * 途中で閉じても、次に note を開いたときに続きから。ほかの記録と同じ順番待ちの印（lock）を持つ（ほかのタブと同時に問い合わせない） */
-  const BF_GAP_MS = 1250;
-  const BF_REFRESH_MS = 3 * 60e3; // ログインの印は10分ほどで古くなり、古いと0件で返る。3分ごとに新しくする
-  let bfRunning = false, lastRefresh = Date.now();
-  /** 見えない枠で note のトップを読み込み、新しいログインの印を受け取る */
-  async function refreshLogin() {
-    const before = gqlToken();
-    const f = document.createElement('iframe');
-    f.style.cssText = 'position:absolute;width:1px;height:1px;left:-9999px;border:0';
-    f.setAttribute('aria-hidden', 'true');
-    const loaded = new Promise((r) => { f.onload = r; });
-    f.src = '/';
-    document.body.appendChild(f);
-    await Promise.race([loaded, wsleep(20000)]);
-    for (let i = 0; i < 10 && gqlToken() === before; i++) await wsleep(500);
-    f.remove();
-    lastRefresh = Date.now();
-    lastRequestAt = Date.now();
-    return gqlToken() !== before;
-  }
-  const bfSend = async (type, payload) => { const r = await send(type, payload); if (r && r.ok === false) throw new Error(r.error || type); return r; };
-  async function bfList(day, vars) {
-    let r = await fetchList(day, vars, BF_GAP_MS);
-    if (!r.items.length) { await refreshLogin(); r = await fetchList(day, vars, BF_GAP_MS); }
-    return r;
-  }
-  async function runBackfill() {
-    if (bfRunning || running || !gqlToken()) return;
-    let st = (await send('BACKFILL_STATE')).state;
-    if (!st || !['requested', 'running', 'checking'].includes(st.status)) return;
-    bfRunning = true;
-    let locked = false;
-    try {
-      const lock = await send('ACQUIRE_LOCK', { ttlMs: 3 * 60e3 });
-      if (!lock.granted) return; // ほかのタブで記録中（そちらが終わったら、次に開いたときに）
-      locked = true; holding = true;
-      const cur = await currentAccount((await send('GET_STATE')).state);
-      const chk = await send('ACCOUNT_CHECK', { me: cur.me });
-      if (!chk.ok) { await send('BACKFILL_PAUSE', { reason: `別のアカウント（@${cur.me.urlname}）でログイン中なので始めませんでした（記録するアカウントは @${chk.account && chk.account.urlname}）。` }); return; }
-      if (st.status === 'requested') {
-        const now = await bfList(jstToday());
-        if (!now.items.length) { await send('BACKFILL_PAUSE', { reason: 'noteの記事一覧が空で返ってきました。noteのページを読み込み直してから、もう一度「始める」を押してください。' }); return; }
-        const first = now.items.map((i) => jstDateOf(i.publishedAt)).filter(Boolean).sort()[0];
-        const today = jstToday(), yest = addDaysJ(today, -1);
-        const end = statReady(now.statUpdatedAt, yest) ? yest : addDaysJ(today, -2); // 今日（と集計の途中の昨日）は入れない
-        st = (await bfSend('BACKFILL_INIT', { first, end, today, urlname: cur.me.urlname, articles: now.items.length })).state;
-      }
-      let empty = 0;
-      while (st && st.status === 'running' && st.queue && st.queue.length) {
-        const d = st.queue[0];
-        if (Date.now() - lastRefresh > BF_REFRESH_MS) await refreshLogin();
-        await send('ACQUIRE_LOCK', { ttlMs: 3 * 60e3 });
-        let r = null, err = '';
-        for (let i = 1; i <= 3 && !r; i++) {
-          try { r = await bfList(d); } catch (e) { if (String(e.message).includes('NOT_LOGGED_IN')) throw e; err = e.message; await wsleep(3000 * i); }
-        }
-        if (!r) { st = (await send('BACKFILL_FAIL', { date: d, reason: err })).state; continue; }
-        if (!r.items.length) {
-          if (++empty >= 3) { await send('BACKFILL_PAUSE', { reason: '3日続けて記事一覧が空で返ってきたので止めました（ログインの印を新しくしても直りませんでした）。noteのページを読み込み直すと、続きから始まります。' }); return; }
-          st = (await send('BACKFILL_FAIL', { date: d, reason: '記事一覧が空で返ってきた' })).state; continue;
-        }
-        empty = 0;
-        st = (await bfSend('BACKFILL_DAY', { date: d, items: r.items.filter((i) => !(i.publishedAt && jstDateOf(i.publishedAt) > d)) })).state;
-      }
-      if (st && st.status === 'checking') {
-        // 照合：前の日との差と DAY（その日に増えた数）、直近の日と ALL（全期間）
-        const { plan } = await send('BACKFILL_CHECK_PLAN');
-        const day = {}, all = {};
-        for (const d of plan.day || []) { try { day[d] = (await bfList(d, (x) => ({ unit: 'DAY', date: `${x}T00:00:00.000Z`, order: 'PUBLISHED_DATE_DESC', first: 100 }))).items; } catch (e) { if (String(e.message).includes('NOT_LOGGED_IN')) throw e; } }
-        for (const d of plan.all || []) { try { all[d] = (await bfList(d, (x) => ({ unit: 'ALL', date: `${x}T00:00:00.000Z`, order: 'PUBLISHED_DATE_DESC', first: 100 }))).items; } catch (e) { if (String(e.message).includes('NOT_LOGGED_IN')) throw e; } }
-        st = (await bfSend('BACKFILL_CHECKS', { day, all })).state;
-        log('info', st.status === 'ready' ? `過去の記録を埋める準備ができました（${st.summary && st.summary.days}日分。Penの画面の設定で「埋める」を押すと書き込みます）` : '過去の記録を埋める：確かめで合わない所があったので、書き込みませんでした（Penの画面の設定に理由があります）');
-      }
-    } catch (e) {
-      if (String(e.message).includes('NOT_LOGGED_IN')) await send('BACKFILL_PAUSE', { reason: 'noteのログインが切れました。noteにログインしてページを開き直すと、続きから始まります。' }).catch(() => {});
-      else { log('warn', `過去の記録を埋める：${e.message}`); await send('BACKFILL_PAUSE', { reason: e.message }).catch(() => {}); }
-    } finally {
-      if (locked) { holding = false; await send('RELEASE_LOCK').catch(() => {}); }
-      bfRunning = false;
     }
   }
 
   chrome.runtime.onMessage.addListener((msg, _s, sendResponse) => {
     if (msg && msg.type === 'RUN') { run({ force: !!msg.force }).then(() => sendResponse({ ok: true })); return true; }
-    if (msg && msg.type === 'BACKFILL_RUN') { sendResponse({ ok: true }); runBackfill(); return false; }
   });
 
   /**
@@ -816,7 +772,7 @@
    * 画面が見えているときだけ。ほかのタブで記録中なら何もしない（1回の問い合わせ）
    */
   async function quickTick() {
-    if (running || bfRunning || document.hidden || !gqlToken()) return;
+    if (running || document.hidden || !gqlToken() || isGuestToken()) return;
     running = true;
     let locked = false;
     try {
