@@ -39,7 +39,7 @@ function eyecatchOf(r) {
 }
 function eyeHtml(r) {
   const u = eyecatchOf(r);
-  return `<a class="athumb" href="${esc(r.url)}" target="_blank" rel="noopener" tabindex="-1" aria-hidden="true">${u ? `<img src="${esc(u)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : ''}</a>`;
+  return `<a class="athumb" ${hrefAttr(r.url)} target="_blank" rel="noopener" tabindex="-1" aria-hidden="true">${u ? `<img src="${esc(u)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : ''}</a>`;
 }
 
 // 読み込めなかった画像は消して枠だけにする（拡張機能の画面は onerror 属性が使えないため、まとめて受け取る）
@@ -91,8 +91,8 @@ function renderCards() {
     const rate = r[rateKey];
     const rateCls = rate == null ? '' : rate >= medRate ? 'up' : '';
     return `<article class="acard" data-key="${esc(r.key)}">
-      <div class="ahead${showEye ? ' with-eye' : ''}">${showEye ? eyeHtml(r) : ''}<div class="ahead-text"><a class="atitle" href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.title)}</a>
-        <div class="ameta">${fmtDate(r.publishedAt)}　<a href="${esc(r.url)}" target="_blank" rel="noopener">noteで開く ↗</a></div></div></div>
+      <div class="ahead${showEye ? ' with-eye' : ''}">${showEye ? eyeHtml(r) : ''}<div class="ahead-text"><a class="atitle" ${hrefAttr(r.url)} target="_blank" rel="noopener">${esc(r.title)}</a>
+        <div class="ameta">${fmtDate(r.publishedAt)}　<a ${hrefAttr(r.url)} target="_blank" rel="noopener">noteで開く ↗</a></div></div></div>
       ${bar(entry ? 'インプレッション' : 'PV', entry ? 'c-imp' : 'c-pv', r[m1], max1, med1, r[entry ? 'dimp' : 'dpv'])}
       ${bar(entry ? 'PV' : 'スキ', entry ? 'c-pv' : 'c-like', r[m2], max2, med2, r[entry ? 'dpv' : 'dlike'])}
       ${entry ? '' : `<div class="mrow"><span class="mlabel">コメント</span><span class="mbar none"></span><span class="mval">${fmt(r.comment)}</span><span class="mdelta">${r.dcomment == null ? '–' : signed(r.dcomment)}</span></div>`}
@@ -240,7 +240,7 @@ function renderMap() {
     };
     c.addEventListener('mousemove', show);
     c.addEventListener('mouseleave', () => { tip.hidden = true; });
-    c.addEventListener('click', () => { const p = byKey.get(c.dataset.key); if (p && p.url) window.open(p.url, '_blank', 'noopener'); });
+    c.addEventListener('click', () => { const p = byKey.get(c.dataset.key); if (p && safeUrl(p.url)) window.open(safeUrl(p.url), '_blank', 'noopener'); });
   });
 }
 async function setMapConf(patch) {

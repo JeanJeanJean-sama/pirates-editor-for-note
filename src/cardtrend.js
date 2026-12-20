@@ -410,7 +410,7 @@ const PenCardTrend = (() => {
       <p class="hint pop-hint">グラフにカーソルを合わせる（スマホはタップ）と、その${P.gran === 'month' ? '月' : '日'}の数字が出ます。${P.gran === 'month' ? '棒をクリック（タップ）すると、上の欄がその月になります。' : ''}</p>
       <div id="popChart" class="acurve big"></div>
       <p class="meta" id="popNote"></p>
-      <p class="meta">累計はnoteの数字をその日（月は最後の記録の日）のまま、増えた数は前の記録との差です。0の日や大きく増えた日も手を加えていません。　<a href="${esc(it.url)}" target="_blank" rel="noopener">記事を開く ↗</a></p>`;
+      <p class="meta">累計はnoteの数字をその日（月は最後の記録の日）のまま、増えた数は前の記録との差です。0の日や大きく増えた日も手を加えていません。　<a ${hrefAttr(it.url)} target="_blank" rel="noopener">記事を開く ↗</a></p>`;
     const ch = $('#popChart');
     if (!pts.some((p) => p.total != null)) ch.innerHTML = '<p class="meta acurve-msg">記録はまだありません。</p>';
     else drawPair(ch, pts, { metric: P.metric, gran: P.gran, big: true, sel: P.gran === 'month' ? P.sel : null, onPick: P.gran === 'month' ? (k) => { P.sel = k; renderMonthBox(pts); renderBigChartOnly(pts); } : null });

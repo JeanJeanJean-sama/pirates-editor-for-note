@@ -148,7 +148,7 @@ const PenCalendar = (() => {
       const cands = postCandidates(p, posted);
       return `<li><span class="tag ${p.kind}">${MARK[p.kind]} ${KIND[p.kind]}</span>
         <b>${esc(soonText(p, today))}</b>（${esc(rangeTxt(p))}）
-        ${p.url ? `<a href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.title)}</a>` : `<button type="button" class="linkish" data-cal-edit="${esc(p.id)}">${esc(p.title)}</button>`}
+        ${p.url ? `<a ${hrefAttr(p.url)} target="_blank" rel="noopener">${esc(p.title)}</a>` : `<button type="button" class="linkish" data-cal-edit="${esc(p.id)}">${esc(p.title)}</button>`}
         ${cands.length ? `<div class="cand">この${p.range ? '期間' : '日'}に公開した記事があります：${cands.slice(0, 3).map((c) => `「${esc(c.title)}」<button type="button" class="btn small" data-plan-posted="${esc(p.id)}" data-key="${esc(c.key)}">この記事で投稿した</button>`).join(' ')}</div>` : ''}</li>`;
     }).join('')}</ul>` : '';
     const box = $('#calSoon');
@@ -204,7 +204,7 @@ const PenCalendar = (() => {
     for (const [d, list] of posted) if (d.slice(0, 7) === C.ym) for (const i of list) rows.push({ d, txt: `${md(d)}（${wdOf(d)}）`, html: `<span class="tag posted">${MARK.posted} 投稿</span><button type="button" class="linkish" data-cal-card="${esc(i.key)}">${esc(i.title)}</button>` });
     for (const p of C.plans) {
       if (p.start > me || p.end < ms) continue;
-      rows.push({ d: p.start < ms ? ms : p.start, txt: rangeTxt(p), html: `<span class="tag ${p.kind}">${MARK[p.kind]} ${KIND[p.kind]}${p.kind === 'contest' ? (p.start === p.end ? '（締切）' : '（期間）') : p.range ? '（期間）' : ''}</span><button type="button" class="linkish${p.done ? ' done' : ''}" data-cal-edit="${esc(p.id)}">${esc(p.title)}</button>${p.url ? ` <a class="meta" href="${esc(p.url)}" target="_blank" rel="noopener">ページを開く ↗</a>` : ''}${p.memo ? `<span class="meta cal-memo">${esc(p.memo)}</span>` : ''}` });
+      rows.push({ d: p.start < ms ? ms : p.start, txt: rangeTxt(p), html: `<span class="tag ${p.kind}">${MARK[p.kind]} ${KIND[p.kind]}${p.kind === 'contest' ? (p.start === p.end ? '（締切）' : '（期間）') : p.range ? '（期間）' : ''}</span><button type="button" class="linkish${p.done ? ' done' : ''}" data-cal-edit="${esc(p.id)}">${esc(p.title)}</button>${p.url ? ` <a class="meta" ${hrefAttr(p.url)} target="_blank" rel="noopener">ページを開く ↗</a>` : ''}${p.memo ? `<span class="meta cal-memo">${esc(p.memo)}</span>` : ''}` });
     }
     rows.sort((a, b) => a.d.localeCompare(b.d));
     $('#calList').innerHTML = rows.length ? rows.map((r) => `<li><span class="cal-date">${esc(r.txt)}</span>${r.html}</li>`).join('') : '<li class="meta">この月の予定と投稿はありません。</li>';

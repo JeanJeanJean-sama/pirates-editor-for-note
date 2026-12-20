@@ -265,10 +265,69 @@ const PenStore = (() => {
     return giveUp;
   }
 
-  /** 毎日の記録（v0.6.2 からは新しい形で書く。古い形で届いても data.js が新しい形にする） */
+  /* ---------- v1.0.0：毎日の記録の「おかしな答え」の確かめ ----------
+   * note がおかしな答えを返したとき（ALL の崩れのような出来事）に、そのまま記録しない。
+   *  ・記事数が前の記録より 1割以上、かつ 5本以上 減った（数本消しただけなら記録する。2026/12/19 利用者と決めた）
+   *  ・前の記録と今回の両方にある記事だけで足した PV が、前より減った（記事を消した分の減りは数えない。
+   *    スキ・コメントは取り消し・削除で本当に減るので見ない）
+   * そのときは記録せずに理由を返す（呼んだ側が動作ログに書き、次に開いたときにもう一度聞く）。
+   * ただし、同じようにおかしい答えが 3日続いたら、note の数字が本当に変わったとみなして記録する（ずっと記録できなくならないように） */
+  const ODD = { ratio: 0.1, min: 5, acceptAfterMs: 3 * 864e5 };
+  /** 記録（古い形 items・新しい形 cols/rows のどちらでも）から 記事キー → PV */
+  function pvMapOf(rec) {
+    const m = new Map();
+    if (!rec) return m;
+    if (Array.isArray(rec.items)) { for (const i of rec.items) if (i && i.key) m.set(i.key, Number(i.pv) || 0); return m; }
+    if (Array.isArray(rec.cols) && Array.isArray(rec.rows)) {
+      const k = rec.cols.indexOf('key'), p = rec.cols.indexOf('pv');
+      for (const r of rec.rows) if (r && r[k]) m.set(r[k], Number(r[p]) || 0);
+    }
+    return m;
+  }
+  /** おかしな答えなら理由（日本語）、そうでなければ ''。prev は前の記録、snap は今回の答え（テストで直接呼べる） */
+  function oddReason(prev, snap) {
+    if (!prev || !snap) return '';
+    if (prev.account && snap.account && String(prev.account).toLowerCase() !== String(snap.account).toLowerCase()) return ''; // 別のアカウントの記録とは比べない
+    const before = pvMapOf(prev), after = pvMapOf(snap);
+    const n0 = before.size, n1 = after.size, drop = n0 - n1;
+    if (drop >= ODD.min && drop >= n0 * ODD.ratio) return `記事数が前の記録（${prev.date}）の ${n0}本 から ${n1}本 に減った`;
+    let s0 = 0, s1 = 0, both = 0;
+    for (const [k, v] of after) if (before.has(k)) { s0 += before.get(k); s1 += v; both++; }
+    if (both && s1 < s0) return `前の記録（${prev.date}）にもある記事の PV の合計が ${s0.toLocaleString('ja-JP')} から ${s1.toLocaleString('ja-JP')} に減った`;
+    return '';
+  }
+  /** 今回の答えを確かめる。記録してよければ ''、しないときは理由 */
+  async function oddCheck(snapshot) {
+    // 前の記録：同じ日の前の記録（取り直しのとき）か、その日より前の最後の記録
+    const prev = (await NDB.get('snapshots', snapshot.date)) || (await NDB.lastBefore('snapshots', snapshot.date));
+    const why = oddReason(prev, snapshot);
+    const odd = await NDB.kvGet('oddSnap', null);
+    if (!why) { if (odd) await NDB.kvSet('oddSnap', null); return ''; }
+    const firstAt = odd && odd.firstAt ? odd.firstAt : Date.now();
+    if (Date.now() - firstAt >= ODD.acceptAfterMs) {
+      await NDB.kvSet('oddSnap', null);
+      await appendLog('warn', `noteの答えが前の記録と比べておかしい状態が3日続いたので、noteの数字が変わったとみなして記録しました（${why}）`);
+      return '';
+    }
+    await NDB.kvSet('oddSnap', { firstAt, lastAt: Date.now(), count: ((odd && odd.count) || 0) + 1, reason: why });
+    return why;
+  }
+
+  /** 毎日の記録（v0.6.2 からは新しい形で書く。古い形で届いても data.js が新しい形にする）。
+   * v1.0.0：おかしな答えは記録せず、「ODD_ANSWER: 理由」のエラーにする */
   async function saveSnapshot(snapshot) {
+    const why = await oddCheck(snapshot);
+    if (why) throw new Error(`ODD_ANSWER: ${why}`);
     await PenData.save(snapshot);
     await NDB.kvSet('lastSnapshotAt', Date.now());
+  }
+
+  /** v1.0.0：0.7.1〜0.8.0 の特典「過去の記録を埋める」の、取っている途中の一時の記録を片付ける。
+   * 埋めた記録（backfilledAt・source "backfill" の日）と、埋めた印（backfillDone）はそのまま残す */
+  async function cleanupBackfill() {
+    const keys = (await NDB.getAllKeys('kv')).filter((k) => typeof k === 'string' && (k === 'backfill' || k === 'bf:arts' || k.startsWith('bf:day:')));
+    if (keys.length) await NDB.txMulti(['kv'], 'readwrite', (st) => { for (const k of keys) st.kv.delete(k); });
+    return keys.length;
   }
 
   const saveUnreplied = (records) => NDB.putMany('unreplied', records);
@@ -329,5 +388,5 @@ const PenStore = (() => {
     return { granted: true, last };
   }
 
-  return { DEFAULT_SETTINGS, patchSettings, getState, mergeMyComment, saveMe, accountOfUrl, recordAccount, checkAccount, gateOk, stamp, changeAccount, saveSnapshot, saveUnreplied, saveMyComments, saveThreadReplies, saveThreads, saveBody, appendLog, unrepliedCount, claimQuickNotice, finalCandidates, finalizeSnapshot, finalFailed, ownsItems, finalBlock, CUSTOM_FIX_FROM, isCustom, customFixCandidates, customFixFailed };
+  return { DEFAULT_SETTINGS, patchSettings, getState, mergeMyComment, saveMe, accountOfUrl, recordAccount, checkAccount, gateOk, stamp, changeAccount, saveSnapshot, saveUnreplied, saveMyComments, saveThreadReplies, saveThreads, saveBody, appendLog, unrepliedCount, claimQuickNotice, finalCandidates, finalizeSnapshot, finalFailed, ownsItems, finalBlock, CUSTOM_FIX_FROM, isCustom, customFixCandidates, customFixFailed, oddReason, ODD, cleanupBackfill };
 })();

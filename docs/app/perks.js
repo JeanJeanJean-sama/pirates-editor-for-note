@@ -526,7 +526,8 @@
   }
 
   function renderUnlocks(u) {
-    $('#unlockList').innerHTML = SPECIALS.filter((s) => !s.secret || u.captain).map((s) => {
+    // v1.0.0：魔王軍の着せ替えのときは、ジァン=サマー海賊団の称号の行（SPECIALS）を出さない（β版・元帥・魔王の行は出す）
+    $('#unlockList').innerHTML = (demonMode(u) ? [] : SPECIALS).filter((s) => !s.secret || u.captain).map((s) => {
       const ok = s.need(u);
       const [a, b] = s.prog(u);
       const pct = Math.max(0, Math.min(100, Math.round((Math.min(a, b) / b) * 100)));

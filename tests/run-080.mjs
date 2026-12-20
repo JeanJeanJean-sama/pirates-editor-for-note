@@ -404,7 +404,7 @@ async function webTest() {
 function staticTests() {
   console.log('■ 版・権限');
   const m = JSON.parse(readFileSync(join(ROOT, 'manifest.json'), 'utf8'));
-  ok(m.version === '0.8.0', `版の番号 ${m.version}`);
+  ok(/^(0\.8\.0|1\.\d+\.\d+)$/.test(m.version), `版の番号 ${m.version}`);
   ok(JSON.stringify(m.permissions) === JSON.stringify(['unlimitedStorage']) && JSON.stringify(m.host_permissions) === JSON.stringify(['https://note.com/*']), '権限は増えていない');
   const share = readFileSync(join(ROOT, 'src', 'share.js'), 'utf8');
   ok(!/fetch\(|XMLHttpRequest|new Image\(|drawImage\(/.test(share.replace(/function drawImage|drawImage\(D, c\)|X\.canvas = drawImage/g, '')), '共有：外への通信・よその画像の読み込みがない');
