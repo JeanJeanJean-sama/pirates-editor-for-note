@@ -562,8 +562,11 @@
     });
     await send('SET_KV', { key: 'perk', value: perk });
     if (st.perkForce) await send('SET_KV', { key: 'perkForce', value: false });
-    if (!before || before.checkedAt !== perk.checkedAt) log('info', `称号の解放を確認しました（フォロー${perk.following ? '中' : 'なし'}）`);
-    if (!before || before.demonAt !== perk.demonAt) log('info', `魔王軍への入隊を確認しました（魔王ノアのフォロー${perk.demon ? '中' : 'なし'}）`);
+    // 作者本人（captain）・魔王ノア本人（demonLord）は note に問い合わせず毎回「確認した」扱いになるので、
+    // 結果が変わったときだけ記録の一行を出す（毎回の記録のたびに同じ行が並ばないように）
+    const changed = (k) => !before || before[k] !== perk[k];
+    if (perk.captain ? changed('following') : changed('checkedAt')) log('info', `称号の解放を確認しました（フォロー${perk.following ? '中' : 'なし'}）`);
+    if (perk.demonLord ? changed('demon') : changed('demonAt')) log('info', `魔王軍への入隊を確認しました（魔王ノアのフォロー${perk.demon ? '中' : 'なし'}）`);
   }
 
   /* ---------- 実行制御 ---------- */
