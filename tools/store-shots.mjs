@@ -1,4 +1,4 @@
-// ストアのスクリーンショット（1280×800・PNG・アルファなし）を作る道具（v0.7.1）
+// ストアのスクリーンショット（1280×800・PNG・アルファなし）を作る道具（v0.7.1。1.2.0 で「ひと目で見る」「つながり」の2枚を足した）
 //   node tools/store-shots.mjs [出力のフォルダ（標準は tests/out/store-shots）] [--raw]
 //     --raw … 帯をつけない、画面の全体の写真も出す（位置を決めるとき用）
 // にせのデータ（tools/store-fake-data.mjs）を IndexedDB に直接入れ、拡張機能の画面だけを撮る（本物の note には問い合わせない）。
@@ -6,6 +6,7 @@
 // 拡張機能の中身（src・icons・manifest）は変えない。撮るときに一時的に出るもの（お知らせなど）を閉じるだけ。
 import { chromium, ROOT } from '../tests/lib.mjs';
 import { makeStoreData } from './store-fake-data.mjs';
+import { addExtra, ICON_BASE, iconSvg } from './store-fake-extra.mjs';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
@@ -39,6 +40,13 @@ const SHOTS = [
       const c = document.querySelector('#mapChart').getBoundingClientRect().bottom + window.scrollY; window.scrollTo(0, Math.max(y('#mapLegend') - h - 10, c - window.innerHeight + 6)); });
   } },
   { file: 'pen-shot-4-comments.png', title: '返信し忘れを防ぐ', sub: 'まだ返信していないコメントと、返信への返信をひと目で', tab: 'comments', prep: async (p) => { await p.evaluate(top('#tab-comments .card', 12)); } },
+  { file: 'pen-shot-6-glance.png', title: '入れたその日から、過去1年をひと目で', sub: 'noteの集計を数秒で読み込み。日・週・月のグラフと、どこから読まれたか', tab: 'overview', prep: async (p) => {
+    await p.evaluate(top('#quickBox', 8));
+  } },
+  { file: 'pen-shot-7-links.png', title: 'だれが読んでくれているかが分かる', sub: 'よく来てくれる人、フォロワーの増減、スキ・コメントのやりとり', tab: 'follow', prep: async (p) => {
+    await p.waitForTimeout(800);
+    await p.evaluate(() => { const e = document.querySelector('#followMapCard'); const h = document.querySelector('header.top').getBoundingClientRect().height; window.scrollTo(0, e.getBoundingClientRect().top + window.scrollY - h - 10); });
+  } },
   { file: 'pen-shot-5-calendar.png', title: '投稿予定もコンテストの締切も、ひとつの画面で', sub: '投稿した日・投稿予定・コンテストの期間をカレンダーに', tab: 'calendar', prep: async (p) => {
     await p.evaluate(top('#calCard', 10));
   } },
@@ -54,6 +62,8 @@ async function openPen({ dark }) {
   // 本物の note には問い合わせない（拡張機能の中のファイル以外の読み込みは、すべて止める）
   const blocked = [];
   await ctx.route((u) => !u.href.startsWith('chrome-extension://') && !u.href.startsWith('data:'), (r) => { blocked.push(r.request().url()); return r.abort(); });
+  // 1.2.0：つながりの架空の読み手のアイコンは、その場で描いた丸い絵を返す（あとから足した道筋が先に使われる）
+  await ctx.route((u) => u.href.startsWith(ICON_BASE), (r) => r.fulfill({ status: 200, contentType: 'image/svg+xml', body: iconSvg(r.request().url()) }));
   let [sw] = ctx.serviceWorkers();
   if (!sw) sw = await ctx.waitForEvent('serviceworker');
   const url = `chrome-extension://${new URL(sw.url()).host}/src/dashboard.html`;
@@ -62,7 +72,7 @@ async function openPen({ dark }) {
   page.on('pageerror', (e) => errs.push(String(e.stack || e)));
   page.on('console', (m) => { if (m.type() === 'error') errs.push(m.text()); });
   await page.goto(url); await page.waitForTimeout(600);
-  const data = makeStoreData({ today: TODAY });
+  const data = addExtra(makeStoreData({ today: TODAY }), { today: TODAY });
   await page.evaluate(async (d) => {
     await NDB.putMany('snapshots', d.snapshots); await NDB.putMany('articles', d.articles);
     await NDB.putMany('unreplied', d.unreplied); await NDB.putMany('myComments', d.myComments);
