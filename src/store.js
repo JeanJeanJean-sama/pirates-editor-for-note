@@ -3,7 +3,7 @@
  * chrome.* のAPIは使わない。db.js（NDB）の後に読み込む。
  * ============================================================ */
 const PenStore = (() => {
-  const DEFAULT_SETTINGS = { autoCollect: true, finalizePrev: true, checkComments: true, recordMyComments: true, saveBodies: true, perkCheck: true };
+  const DEFAULT_SETTINGS = { autoCollect: true, finalizePrev: true, checkComments: true, recordMyComments: true, saveBodies: true, perkCheck: true, followRecord: false, relBlocked: 'hide' };
   const LOG_LIMIT = 200;
 
   async function getState() {
@@ -20,7 +20,8 @@ const PenStore = (() => {
       NDB.kvGet('commentCheckIncomplete', false),
       NDB.kvGet('noticeScanVersion', 1),
     ]);
-    const [bodyKeys, bodyQueue, perk, perkForce, accountSeen, threadReplies] = await Promise.all([NDB.getAllKeys('bodies'), NDB.kvGet('bodyQueue', []), NDB.kvGet('perk', null), NDB.kvGet('perkForce', false), NDB.kvGet('accountSeen', null), NDB.kvGet('threadReplies', {})]);
+    const [bodyKeys, bodyQueue, perk, perkForce, accountSeen, threadReplies, followForce] = await Promise.all([NDB.getAllKeys('bodies'), NDB.kvGet('bodyQueue', []), NDB.kvGet('perk', null), NDB.kvGet('perkForce', false), NDB.kvGet('accountSeen', null), NDB.kvGet('threadReplies', {}), NDB.kvGet('followForce', false)]);
+    const [relForce, blockForce, outForce] = await Promise.all([NDB.kvGet('relForce', false), NDB.kvGet('blockForce', false), NDB.kvGet('outForce', false)]); // 1.1.0 関係性の記録・ブロックした人を調べる（relation-calc.js）
     // v0.6.2 K：通知の1ページ目を読んだ時刻・どこまで読んだか・最後にコメントを確かめた時刻
     const [lastQuickNoticeAt, quickNoticeSeenAt, lastCommentLookAt, finalWait] = await Promise.all([NDB.kvGet('lastQuickNoticeAt', 0), NDB.kvGet('quickNoticeSeenAt', ''), NDB.kvGet('lastCommentLookAt', 0), NDB.kvGet('finalWait', null)]);
     let latest = lastSnap || null;
@@ -31,10 +32,10 @@ const PenStore = (() => {
     return {
       me,
       settings: { ...DEFAULT_SETTINGS, ...settings },
-      latestSnapshot: latest && { date: latest.date, account: latest.account || '', via: latest.via || '', items: latest.items.map((i) => ({ key: i.key, title: i.title, url: i.url, comment: i.comment, publishedAt: i.publishedAt })) },
+      latestSnapshot: latest && { date: latest.date, account: latest.account || '', via: latest.via || '', items: latest.items.map((i) => ({ key: i.key, title: i.title, url: i.url, comment: i.comment, publishedAt: i.publishedAt, like: i.like, status: i.status })) },
       checked: Object.fromEntries(unreplied.map((u) => [u.noteKey, u.checkedCommentCount])),
       lastCommentCheckAt, lastNoticeScanAt, lastNoticeSeenAt, pageChecks, forceRun, commentCheckIncomplete, noticeScanVersion,
-      bodyKeys, bodyQueue, perk, perkForce, accountSeen, threadReplies,
+      bodyKeys, bodyQueue, perk, perkForce, accountSeen, threadReplies, followForce, relForce, blockForce, outForce,
       lastQuickNoticeAt, quickNoticeSeenAt, lastCommentLookAt, finalWait,
     };
   }

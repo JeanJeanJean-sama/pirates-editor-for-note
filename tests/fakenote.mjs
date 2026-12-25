@@ -68,7 +68,7 @@ export function answer(model, v, opts = {}) {
     });
   } else throw new Error(`unit ${v.unit}`);
   rows.sort((x, y) => y.a.pub.localeCompare(x.a.pub) || y.a.key.localeCompare(x.a.key));
-  return rows.map(({ a, vals }) => ({ node: { note: { key: a.key, title: a.title, status: 'published', publishedAt: a.publishedAt, link: { absoluteUrl: a.url } },
+  return rows.map(({ a, vals }) => ({ node: { note: { key: a.key, title: a.title, status: 'published', publishedAt: a.publishedAt, link: { absoluteUrl: a.url }, ...(a.thumb ? { thumbnailImage: { url: a.thumb } } : {}) },
     metrics: { pageViewCount: vals.pv, impressionCount: vals.imp, likeCount: vals.like, commentCount: vals.comment, salesAmount: vals.sales } } }));
 }
 
@@ -81,7 +81,7 @@ export async function installFakeNote(ctx, model, opts = {}) {
   //   loggedOut＝ログインしていない（印は gu、current_user と印の取り直しは 401）。印の取り直し POST /api/v3/graphql/auth は log.auth に数える
   const o = { septBug: true, floorDays: 30, tokenTtl: null, urlname: model.urlname, followers: 12, jwt: false, jwtTtlMs: 30 * 60e3, loggedOut: false, pageCookie: true, rejectStale: false, userGone: false, ...opts };
   //   pageCookie＝ページを読み込むと新しい印になる（false なら印の取り直しでだけ）。rejectStale＝古い印は 0件ではなく 401。userGone＝current_user が 401
-  const log = { gql: [], paths: [], tokens: 0, auth: 0, posts: [] };
+  const log = { gql: [], paths: [], tokens: 0, auth: 0, posts: [], refused: 0 };
   const b64 = (x) => Buffer.from(JSON.stringify(x)).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   const mkTok = (n) => (o.jwt || o.loggedOut ? `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64({ n, exp: Math.floor((Date.now() + (n === 0 ? o.jwtTtlMs : 30 * 60e3)) / 1000), ...(o.loggedOut ? { gu: true } : {}) })}.sig${n}` : `tok-${n}`);
   let token = mkTok(0), used = 0;
@@ -94,7 +94,14 @@ export async function installFakeNote(ctx, model, opts = {}) {
     used++;
     const stale = o.loggedOut || auth !== token || (o.tokenTtl != null && used > o.tokenTtl);
     log.gql.push({ at: Date.now(), vars: v, token: auth, stale });
+    if (/thumbnailImage/.test(body.query || '') && opts.noThumb && ++log.refused) return json(route, { errors: [{ message: 'Cannot query field "thumbnailImage" on type "DashboardNoteListItem".' }] });
     if (stale && o.rejectStale) return route.fulfill({ status: 401, contentType: 'application/json', body: '{"errors":[{"message":"unauthorized"}]}' });
+    // 自分がスキした記事（本物の形。2026/12/24）。o.myLikes：[{ key, urlname, displayName, url, cc }]（urlname が無ければ退会した人）
+    if (/noteLikesConnection/.test(body.query || '')) {
+      if (stale) return json(route, { data: { viewer: null } });
+      const all = o.myLikes || [], off = Number(v.after || 0), end = off + (v.first || 10);
+      return json(route, { data: { viewer: { noteLikesConnection: { edges: all.slice(off, end).map((n) => ({ node: { note: { key: n.key, common: { commentCount: n.cc || 0, link: { absoluteUrl: `https://note.com/${n.urlname || 'x'}/n/${n.key}` } }, openContents: { title: n.title || `スキした記事 ${n.key}` }, creator: n.urlname ? { __typename: 'Creator', urlname: n.urlname, displayName: n.displayName || n.urlname, profileImage: { url: n.url || '' } } : { __typename: 'DeactivatedCreator' } } } })), pageInfo: { hasNextPage: end < all.length, endCursor: end < all.length ? String(end) : null } } } } });
+    }
     if (!/dashboardNoteListConnection/.test(body.query || '')) return json(route, { data: {} });
     let edges = stale ? [] : answer(model, v, o);
     const off = Number(v.after || 0), first = v.first || 100;
@@ -112,7 +119,8 @@ export async function installFakeNote(ctx, model, opts = {}) {
       token = mkTok(++log.tokens); used = 0;
       return route.fulfill({ status: 201, contentType: 'application/json', headers: { 'set-cookie': `note_gql_auth_token=${token}; Domain=.note.com; Path=/` }, body: '{}' });
     }
-    if (u.pathname === '/api/v2/current_user') return o.loggedOut || o.userGone ? route.fulfill({ status: 401, contentType: 'application/json', body: '{"error":{"code":"unauthorized"}}' }) : json(route, { data: { urlname: o.urlname, nickname: 'にせのアカウント', follower_count: o.followers } });
+    if (u.pathname === '/api/v2/current_user') return o.loggedOut || o.userGone ? route.fulfill({ status: 401, contentType: 'application/json', body: '{"error":{"code":"unauthorized"}}' }) : json(route, { data: { id: 1001, urlname: o.urlname, nickname: 'にせのアカウント', follower_count: o.followers } });
+    if (u.pathname === `/api/v2/creators/${o.urlname}`) return json(route, { data: { id: 1001, urlname: o.urlname, profileImageUrl: 'https://assets.st-note.com/production/uploads/images/1/profile_me.png' } }); // 本物の形（2026/12/24）
     if (u.pathname.startsWith('/api/v3/notices') || /note_comments$/.test(u.pathname)) return json(route, { data: [], next_page: null });
     if (u.pathname.startsWith('/api/')) return json(route, { data: { notices: [], comments: [], contents: [], isLastPage: true, is_last_page: true, last_page: true } });
     // ページを読み込むと新しいログインの印になる

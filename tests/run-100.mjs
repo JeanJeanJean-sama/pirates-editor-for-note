@@ -24,7 +24,7 @@ const read = (p) => readFileSync(join(ROOT, p), 'utf8');
 function unitTests() {
   console.log('■ 版・権限・特典を外したこと');
   const man = JSON.parse(read('manifest.json'));
-  ok(man.version === '1.0.0', `版の番号 ${man.version}`);
+  ok(/^1\.\d+\.\d+$/.test(man.version), `版の番号 ${man.version}`);
   ok(JSON.stringify(man.permissions) === '["unlimitedStorage"]' && JSON.stringify(man.host_permissions) === '["https://note.com/*"]', '権限は増えていない（unlimitedStorage と https://note.com/* だけ）');
   ok(!/β|beta/i.test(man.description || '') && !/β|beta/i.test(man.name), 'manifest の名前・説明に β が無い');
   ok(!existsSync(join(ROOT, 'src', 'backfill.js')) && !existsSync(join(ROOT, 'src', 'backfill-ui.js')), 'src/backfill.js・backfill-ui.js が無い');
@@ -36,7 +36,7 @@ function unitTests() {
   ok(!/minD\b|-28\)/.test(read('web/collector.js')), 'F：古い日の制限を外した（ブックマークレット）');
   ok(!/10分ほど/.test(content) && /30分/.test(content), 'ログインの印の期限の説明は30分');
   const readme = read('README.md'), privacy = read('PRIVACY.md');
-  ok(!/— β版/.test(readme.split('\n')[0]) && readme.split('\n')[0].includes('v1.0.0'), `README の見出しが 1.0.0・β の印なし（${readme.split('\n')[0]}）`);
+  ok(!/— β版/.test(readme.split('\n')[0]) && /v1\.\d+\.\d+/.test(readme.split('\n')[0]), `README の見出しが 1.0.0・β の印なし（${readme.split('\n')[0]}）`);
   ok(!/pen-beta/.test(readme), 'README に pen-beta の ZIP の案内が無い');
   ok(!/## ストア公開記念の特典/.test(readme) && !/過去の記録を埋める \|/.test(readme), 'README の機能の一覧・特典の節に「過去の記録を埋める」が無い');
   ok(!/過去の記録を埋める」（ストア公開記念/.test(privacy), 'PRIVACY に特典の文が無い');

@@ -135,12 +135,24 @@
     dashboardNoteListConnection(unit: $unit, date: $date, endDate: $endDate, order: $order, first: $first, after: $after) {
       pageInfo { hasNextPage endCursor }
       edges { node {
-        note { title status publishedAt link { absoluteUrl } }
+        note { title status publishedAt link { absoluteUrl } thumbnailImage { url } }
         metrics { pageViewCount impressionCount likeCount commentCount salesAmount }
       } }
     }
     dashboardStatLastUpdatedTimes { id noteStatLastUpdatedAt }
   }`;
+  /* 見出し画像（thumbnailImage。1.1.0。2026/12/25 に本物で確かめた：250本のうち、画像のある244本すべてで取れる。問い合わせは増えない）。
+   * note がこの項目をやめても毎日の記録が止まらないように、断られたら画像なしで聞き直す */
+  const THUMB = ' thumbnailImage { url }';
+  let noThumb = false;
+  async function gqlList(v) {
+    if (!noThumb) {
+      try { return await gql(LIST_QUERY, v); } catch (e) { if (!/thumbnailImage/.test(String(e.message))) throw e; noThumb = true; }
+    }
+    return gql(LIST_QUERY.replace(THUMB, ''), v);
+  }
+  /** 画像の URL（https のものだけ＝本文の記録の画像と同じ。大きさの指定は外す） */
+  const thumbUrl = (n) => { const u = String((n.thumbnailImage && n.thumbnailImage.url) || ''); return /^https:\/\/[^\s"'<>]+$/.test(u) ? u.replace(/[?#].*$/, '') : ''; };
 
   /* v0.7.1：累計は CUSTOM（2014/4/1〜その日）で聞く。
    * note の ALL（全期間）は崩れることがある（2026/10/1 から9月の分を数えていない・1か月より前の日は約1か月前の値が返る）。
@@ -166,7 +178,7 @@
     for (let page = 0; page < 50; page++) {
       const v = vars(today);
       if (after) v.after = after;
-      const data = await gql(LIST_QUERY, v);
+      const data = await gqlList(v);
       const conn = data.dashboardNoteListConnection;
       statUpdatedAt = statUpdatedAt || (data.dashboardStatLastUpdatedTimes && data.dashboardStatLastUpdatedTimes.noteStatLastUpdatedAt) || null;
       for (const e of conn.edges || []) {
@@ -175,6 +187,7 @@
         items.push({
           key: noteKeyOf(url), title: note.title || '', url, status: note.status || '', publishedAt: note.publishedAt || '',
           imp: m.impressionCount || 0, pv: m.pageViewCount || 0, like: m.likeCount || 0, comment: m.commentCount || 0, sales: m.salesAmount || 0,
+          ...(noThumb ? {} : { eyecatch: thumbUrl(note) }),
         });
       }
       if (!conn.pageInfo || !conn.pageInfo.hasNextPage) break;
@@ -211,7 +224,8 @@
     const j = await getJson('/api/v2/current_user');
     const d = j && j.data;
     if (!d || !d.urlname) throw new Error('NOT_LOGGED_IN');
-    return { urlname: d.urlname, nickname: d.nickname || d.urlname, followerCount: d.follower_count ?? null };
+    // id：note が中で付けている数字の番号（note ID を変えても変わらない。Followverse に渡すファイルの me.id。1.1.0）
+    return { urlname: d.urlname, nickname: d.nickname || d.urlname, followerCount: d.follower_count ?? null, ...(Number.isFinite(d.id) ? { id: d.id } : {}) };
   }
 
   /* ---------- ログイン中のアカウント（v0.6.0 ⑫） ----------
@@ -245,11 +259,18 @@
   }
   const excerpt = (c) => astToText(c.comment).replace(/\s+/g, ' ').trim().slice(0, 120);
 
+  /* この回（run）で読んだ自分の記事のコメントを、つながりの「もらったスキ・コメント」でも使う（同じものを2回問い合わせない。1.1.0）
+   * 覚えておくのは10分・この回のあいだだけ。確かめる側（未返信・やり取り）は、いつも note に聞く */
+  const recent = new Map();
+  const RECENT_MS = 10 * 60e3;
+  const getJsonKeep = async (path) => { const j = await getJson(path); if (running) recent.set(path, { at: Date.now(), j }); return j; };
+  const peek = (path) => { const r = recent.get(path); return r && Date.now() - r.at < RECENT_MS ? r.j : null; };
+
   async function fetchRootComments(noteKey, maxPages = 10) {
     const out = [];
     let page = 1;
     while (page && page <= maxPages) {
-      const j = await getJson(`/api/v3/notes/${noteKey}/note_comments?page=${page}`);
+      const j = await getJsonKeep(`/api/v3/notes/${noteKey}/note_comments?page=${page}`);
       out.push(...(j.data || []));
       page = j.next_page || null;
     }
@@ -260,11 +281,11 @@
    * v0.6.2 J：自分の記事のやり取りを判定し直して記録する（「返信への返信（要確認）」）
    * 返信の数が前と同じやり取りは読み直さない（force のときは読み直す）
    */
-  async function judgeThreadsFor(it, roots, me, state, force) {
+  async function judgeThreadsFor(it, roots, me, state, force, get = getJsonKeep) {
     if (typeof PenThreads === 'undefined') return;
     const prev = {};
     for (const t of Object.values((state && state.threadReplies) || {})) if (t && t.noteKey === it.key && t.rootKey) prev[t.rootKey] = t;
-    const items = await PenThreads.check({ getJson, note: it, roots, me: me.urlname, prev, force, own: true });
+    const items = await PenThreads.check({ getJson: get, note: it, roots, me: me.urlname, prev, force, own: true });
     await send('SAVE_THREADS', { noteKey: it.key, items });
   }
 
@@ -569,6 +590,146 @@
     if (perk.demonLord ? changed('demon') : changed('demonAt')) log('info', `魔王軍への入隊を確認しました（魔王ノアのフォロー${perk.demon ? '中' : 'なし'}）`);
   }
 
+  /* ---------- フォロー・フォロワーの一覧（試作・1.0.0 の後に入れる予定）。follow-collect.js ----------
+   * 1日1回（「今すぐ記録する」を押したときはすぐ）。自分の一覧だけを読む。12人ごとに1回の問い合わせ */
+  /** 自分のアイコン（1.1.0。「よく来てくれる人」の図の真ん中）。公開プロフィールの profileImageUrl だけを使う。
+   * つながり・関係性の記録のときに1回だけ読む。読めなくても、ほかの記録は続ける */
+  let iconDone = false;
+  async function checkMyIcon(me) {
+    if (iconDone) return;
+    iconDone = true;
+    try {
+      const j = await getJson(`/api/v2/creators/${encodeURIComponent(me.urlname)}`);
+      const img = j && j.data && j.data.profileImageUrl;
+      if (typeof img === 'string' && /^https:\/\/assets\.st-note\.com\//.test(img)) await send('SET_KV', { key: 'myIcon', value: { urlname: me.urlname, img, at: new Date().toISOString() } });
+    } catch (e) { if (String(e.message).includes('NOT_LOGGED_IN')) throw e; log('warn', `自分のアイコンを読めませんでした: ${e.message}`); }
+  }
+
+  async function checkFollow(me, s0) {
+    if (typeof PenFollowCollect === 'undefined') return;
+    const fs = await send('FOLLOW_STATE');
+    if (!fs || !fs.ok || !(fs.force || (!fs.stop && s0.followRecord !== false && fs.date !== jstToday()))) return;
+    await checkMyIcon(me);
+    const at = new Date().toISOString();
+    let pages = 0;
+    const got = await PenFollowCollect.collect({
+      getJson, me,
+      onPage: async (side, done, total) => {
+        pages++;
+        const now = await send('FOLLOW_STATE');
+        if (now && now.stop) throw new Error('STOPPED'); // 「やめる」を押した。途中の一覧は記録しない
+        if (pages % 5 === 1) await send('SET_KV', { key: 'followProgress', value: { side, done, total, at: Date.now() } });
+        if (pages % 60 === 0) await send('ACQUIRE_LOCK', { ttlMs: 20 * 60e3 }); // 長くかかる人のために、順番待ちの印を延ばす
+      },
+    });
+    const r = await send('SAVE_FOLLOW', { got: { urlname: me.urlname, date: jstToday(), at, followers: got.followers, followings: got.followings } });
+    await send('SET_KV', { key: 'followProgress', value: { finished: true, at: Date.now() } });
+    if (!r || r.ok === false) throw new Error((r && r.error) || 'フォローの一覧を記録できませんでした');
+    const part = ['followers', 'followings'].filter((k) => !got[k].complete).map((k) => (k === 'followers' ? 'フォロワー' : 'フォロー'));
+    log('info', `フォロー・フォロワーの一覧を記録しました（フォロワー ${got.followers.list.length}人・フォロー ${got.followings.list.length}人${r.events ? `、増減 ${r.events}件` : ''}${part.length ? `。${part.join('・')}は途中で人数が変わったか多すぎたので、増減は比べませんでした` : ''}）`);
+  }
+
+  /* ---------- 関係性の記録（1.1.0）。relation-collect.js・relation-calc.js ----------
+   * 「今すぐ記録する」を押したときだけ（relForce）。読む予定（relQueue）の先頭から1記事ずつ読み、1記事ごとに記録する
+   * （途中で閉じても、次に note を開いたときに続きから）。1記事が読めなくても（消した記事など）次へ進む */
+  /** つながりのために読んだ自分の記事のコメントで、コメントのタブ（未返信・返信への返信）も新しくする（問い合わせは増えない。1.1.0） */
+  async function shareThread(item, thread, me, state) {
+    if (!thread.complete || state.settings.checkComments === false || !(thread.roots.length || state.checked[item.key] !== undefined)) return;
+    const a = state.latestSnapshot && state.latestSnapshot.items.find((i) => i.key === item.key);
+    if (!a) return;
+    const it = { key: item.key, title: a.title, url: a.url, comment: item.comment };
+    try {
+      await send('SAVE_UNREPLIED', { records: [buildUnrepliedRecord(it, thread.roots, me)] });
+      const got = async (path) => ({ data: thread.replies[new URL(path, location.origin).searchParams.get('parent_key')] || [], next_page: null });
+      await judgeThreadsFor(it, thread.roots, me, state, true, got);
+    } catch (e) { log('warn', `コメントのタブに反映できませんでした: ${it.title}（${e.message}）`); }
+  }
+
+  async function checkRelation(me) {
+    if (typeof PenRelationCollect === 'undefined') return;
+    await checkMyIcon(me);
+    const { state } = await send('GET_STATE'); // コメントのタブに回すときの、記事の題名・前の判定
+    let n = 0;
+    for (;;) {
+      const nx = await send('REL_NEXT');
+      if (!nx || nx.end) {
+        if (nx && nx.finished) log('info', `スキ・コメントをくれた人を記録しました（${nx.total}記事${nx.failed ? `、読めなかった記事 ${nx.failed}本` : ''}）`);
+        return;
+      }
+      const key = nx.item.key;
+      try {
+        const { thread, ...got } = await PenRelationCollect.readArticle({ getJson, me, peek, fetchReplies: PenThreads.fetchReplies }, key);
+        await send('SAVE_REL', { key, got: { ...got, readAt: new Date().toISOString() } });
+        await shareThread(nx.item, thread, me, state);
+      } catch (e) {
+        if (String(e.message).includes('NOT_LOGGED_IN')) throw e;
+        log('warn', `記事 ${key} のスキ・コメントを読めませんでした: ${e.message}`);
+        await send('SAVE_REL', { key, error: String(e.message).slice(0, 200) });
+      }
+      if (++n % 20 === 0) await send('ACQUIRE_LOCK', { ttlMs: 20 * 60e3 }); // 長くかかるときのために、順番待ちの印を延ばす
+    }
+  }
+
+  /* ---------- 自分がスキ・コメントした人（1.1.0）。relation-collect.js の readMyLikes・findMyComments ----------
+   * つながりのタブの「記録する」で選んだときだけ（outForce）。スキの一覧をまとめて読み、続けて記事を1本ずつ読んで自分のコメントを探す */
+  async function checkOut(me) {
+    if (typeof PenRelationCollect === 'undefined' || !PenRelationCollect.readMyLikes) return;
+    for (let n = 1; ; n++) {
+      const nx = await send('OUT_NEXT');
+      if (!nx || nx.end) {
+        if (nx && nx.finished) log('info', `自分がスキした記事を記録しました（${nx.likes}本${nx.mode === 'likes' ? '' : `。コメントを探した記事 ${nx.total}本${nx.failed ? `、読めなかった記事 ${nx.failed}本` : ''}`}）`);
+        return;
+      }
+      if (nx.stage === 'likes') {
+        const got = await PenRelationCollect.readMyLikes({ gql, renew: () => ensureToken(true), onPage: (c) => send('SET_KV', { key: 'outProgress', value: { likes: c, at: Date.now() } }) });
+        const r = await send('SAVE_OUT_LIKES', { got });
+        if (!r || r.ok === false) throw new Error((r && r.error) || 'スキした記事を記録できませんでした');
+        continue;
+      }
+      const key = nx.item.key;
+      let r;
+      try {
+        r = await send('SAVE_OUT_COMMENT', { key, got: await PenRelationCollect.findMyComments({ getJson, me, excerpt, fetchReplies: PenThreads.fetchReplies }, key) });
+      } catch (e) {
+        if (String(e.message).includes('NOT_LOGGED_IN')) throw e;
+        log('warn', `記事 ${key} から自分のコメントを探せませんでした: ${e.message}`);
+        r = await send('SAVE_OUT_COMMENT', { key, error: String(e.message).slice(0, 200) });
+      }
+      if (r && r.ok === false) throw new Error(r.error); // アカウントが変わったときなど（同じ記事を読み続けない）
+      if (n % 40 === 0) await send('ACQUIRE_LOCK', { ttlMs: 20 * 60e3 }); // 長くかかるときのために、順番待ちの印を延ばす
+    }
+  }
+
+  /* ---------- ブロックした人を調べる（1.1.0）。relation-collect.js の readBlock ----------
+   * 「ブロックした人を調べる」を押したときだけ（blockForce）。調べる予定（blockQueue）の先頭から1人ずつ、公開プロフィールの isBlocked を読む
+   * 1人ごとに記録する（途中で閉じても、次に note を開いたときに続きから）。形が想定と違ったら、それ以上は問い合わせずに止める */
+  async function checkBlock(me) {
+    if (typeof PenRelationCollect === 'undefined' || !PenRelationCollect.readBlock) return;
+    let n = 0;
+    for (;;) {
+      const nx = await send('BLOCK_NEXT');
+      if (!nx || nx.end) {
+        if (nx && nx.finished) log('info', `ブロックした人を調べました（${nx.total}人${nx.found ? `、ブロック中 ${nx.found}人` : ''}${nx.missing ? `、読めなかった人（退会など） ${nx.missing}人` : ''}${nx.failed ? `、エラー ${nx.failed}人` : ''}）`);
+        return;
+      }
+      const it = nx.item;
+      try {
+        const got = await PenRelationCollect.readBlock({ getJson, me }, it.urlname);
+        await send('SAVE_BLOCK', { id: it.id, got });
+      } catch (e) {
+        if (String(e.message).includes('NOT_LOGGED_IN')) throw e;
+        if (String(e.message).startsWith('SHAPE')) {
+          log('warn', `ブロックした人を調べるのをやめました：${e.message.replace(/^SHAPE：/, '')}`);
+          await send('BLOCK_STOP', { reason: e.message.replace(/^SHAPE：/, '') });
+          return;
+        }
+        log('warn', `@${it.urlname} を調べられませんでした: ${e.message}`);
+        await send('SAVE_BLOCK', { id: it.id, error: String(e.message).slice(0, 200) });
+      }
+      if (++n % 40 === 0) await send('ACQUIRE_LOCK', { ttlMs: 20 * 60e3 }); // 長くかかるときのために、順番待ちの印を延ばす
+    }
+  }
+
   /* ---------- 実行制御 ---------- */
   /** 通知の noticed_at と同じ書き方（日本時間・+09:00）の今の時刻 */
   const jstNow = () => `${new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 19)}+09:00`;
@@ -673,7 +834,8 @@
   let holding = false;
   addEventListener('pagehide', () => { if (holding) { holding = false; try { chrome.runtime.sendMessage({ type: 'RELEASE_LOCK' }); } catch (_) { /* noop */ } } });
 
-  let running = false;
+  let running = false, again = false;
+  const runAgain = () => { if (again) { again = false; setTimeout(() => run(), 300); } };
   async function run({ force = false } = {}) {
     if (running) return;
     running = true;
@@ -691,7 +853,7 @@
 
       let needSnapshot = force || (s.autoCollect && (!state.latestSnapshot || state.latestSnapshot.date !== jstToday()));
       // 記録するものが何もない設定なら、noteに何も問い合わせない
-      const anything = needSnapshot || s.autoCollect || s.checkComments || s.recordMyComments || s.saveBodies || (state.bodyQueue || []).length || s.perkCheck !== false || state.perkForce;
+      const anything = needSnapshot || s.autoCollect || s.checkComments || s.recordMyComments || s.saveBodies || (state.bodyQueue || []).length || s.perkCheck !== false || state.perkForce || s.followRecord !== false || state.followForce || state.relForce || state.blockForce || state.outForce;
       if (!anything) return;
       // 記録の前のアカウント確認（OFFにはできない）。違えば何も記録しない
       const cur = await currentAccount(state);
@@ -756,17 +918,23 @@
       if (n) log('info', `記事の本文を ${n} 件記録しました`);
       if (s.recordMyComments || s.checkComments) await recordMyCommentsOnPage(me, fresh);
       if (s.perkCheck !== false) try { await checkPerk(me, s); } catch (e) { if (!String(e.message).includes('NOT_LOGGED_IN')) log('warn', `称号の確認に失敗: ${e.message}`); }
+      if (s.followRecord !== false || state.followForce) try { await checkFollow(me, s); } catch (e) { if (e.message === 'STOPPED') await send('SET_KV', { key: 'followProgress', value: { stopped: true, at: Date.now() } }); else { send('SET_KV', { key: 'followProgress', value: { failed: true, at: Date.now() } }).catch(() => {}); if (!String(e.message).includes('NOT_LOGGED_IN')) log('warn', `フォロー・フォロワーの一覧の記録に失敗: ${e.message}`); } }
+      if (state.relForce) try { await checkRelation(me); } catch (e) { if (!String(e.message).includes('NOT_LOGGED_IN')) log('warn', `スキ・コメントをくれた人の記録に失敗: ${e.message}`); }
+      if (state.outForce) try { await checkOut(me); } catch (e) { if (!String(e.message).includes('NOT_LOGGED_IN')) log('warn', `自分がスキ・コメントした人の記録に失敗: ${e.message}`); }
+      if (state.blockForce) try { await checkBlock(me); } catch (e) { if (!String(e.message).includes('NOT_LOGGED_IN')) log('warn', `ブロックした人を調べるのに失敗: ${e.message}`); }
     } catch (e) {
       if (String(e.message).includes('NOT_LOGGED_IN')) return;
       log('error', e.message);
     } finally {
       if (locked) { holding = false; await send('RELEASE_LOCK').catch(() => {}); }
-      send('RUN_DONE').catch(() => {});
-      running = false;
+      await send('RUN_DONE').catch(() => {});
+      running = false; recent.clear();
+      runAgain();
     }
   }
 
   chrome.runtime.onMessage.addListener((msg, _s, sendResponse) => {
+    if (msg && msg.type === 'RUN' && running) { again = true; sendResponse({ ok: true, queued: true }); return; } // 動いている間に頼まれた分は、終わってからもう一度見る（1.1.0）
     if (msg && msg.type === 'RUN') { run({ force: !!msg.force }).then(() => sendResponse({ ok: true })); return true; }
   });
 
@@ -795,7 +963,8 @@
       if (!String(e.message).includes('NOT_LOGGED_IN')) log('warn', `通知の確認に失敗: ${e.message}`);
     } finally {
       if (locked) { holding = false; await send('RELEASE_LOCK').catch(() => {}); }
-      running = false;
+      running = false; recent.clear();
+      runAgain();
     }
   }
   setInterval(() => { quickTick(); }, 60e3);
