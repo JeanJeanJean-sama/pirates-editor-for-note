@@ -27,7 +27,7 @@ const PenData = (() => {
     const { items, ...rest } = snap;
     const list = items || [];
     const rec = { ...rest, fmt: 2, cols: COLS, rows: list.map((i) => [i.key, ...NUMS.map((c) => Number(i[c]) || 0)]) };
-    const arts = list.map((i) => ({ key: i.key, ...Object.fromEntries(META.map((m) => [m, i[m] || ''])), account: snap.account || '' }));
+    const arts = list.map((i) => ({ key: i.key, ...Object.fromEntries(META.map((m) => [m, i[m] || ''])), account: snap.account || '', ...(typeof i.eyecatch === 'string' ? { eyecatch: i.eyecatch } : {}) })); // eyecatch：見出し画像のURL（1.1.0。一覧で聞けたときだけ）
     return { rec, arts };
   }
   /** 0.6.2 の形の記録と記事の情報 → 0.6.1 までと同じ items */
@@ -37,7 +37,7 @@ const PenData = (() => {
     return rec.rows.map((r) => {
       const key = r[ci.key];
       const a = artOf(key) || {};
-      const it = { key, title: a.title || '', url: a.url || '', status: a.status || '', publishedAt: a.publishedAt || '' };
+      const it = { key, title: a.title || '', url: a.url || '', status: a.status || '', publishedAt: a.publishedAt || '', ...(a.eyecatch ? { eyecatch: a.eyecatch } : {}) };
       for (const c of NUMS) it[c] = ci[c] == null ? 0 : r[ci[c]] || 0;
       return it;
     });
@@ -85,7 +85,7 @@ const PenData = (() => {
         if (!pos) { pos = new Map(); rec.rows.forEach((r, i) => pos.set(r[ci.key], i)); }
         const i = pos.get(k); if (i == null) return undefined;
         const r = rec.rows[i], a = artOf(k) || {};
-        const it = { key: k, title: a.title || '', url: a.url || '', status: a.status || '', publishedAt: a.publishedAt || '' };
+        const it = { key: k, title: a.title || '', url: a.url || '', status: a.status || '', publishedAt: a.publishedAt || '', ...(a.eyecatch ? { eyecatch: a.eyecatch } : {}) };
         for (const c of NUMS) it[c] = ci[c] == null ? 0 : r[ci[c]] || 0;
         return it;
       } },
@@ -101,6 +101,7 @@ const PenData = (() => {
     const out = { ...old };
     for (const m of META) if (a[m]) out[m] = a[m];
     if (a.account) out.account = a.account;
+    if (typeof a.eyecatch === 'string') out.eyecatch = a.eyecatch; // 画像を外した記事は空になる
     return out;
   }
 

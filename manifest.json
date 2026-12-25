@@ -3,7 +3,7 @@
   "name": "Pirates' Editor for note",
   "short_name": "Pen",
   "description": "自分のnoteの数値（PV・スキ・コメントなど）を毎日記録・分析する道具。推移、伸びた記事、未返信コメントを表示します。データはブラウザ内にだけ記録します。note公式のサービスではありません。",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "homepage_url": "https://github.com/jeanjeanjean-sama/pirates-editor-for-note",
   "minimum_chrome_version": "116",
   "permissions": [
@@ -14,8 +14,7 @@
   ],
   "externally_connectable": {
     "matches": [
-      "https://followverse.jeanjeanjean.workers.dev/*",
-      "http://localhost/*"
+      "https://followverse.jeanjeanjean.workers.dev/*"
     ]
   },
   "background": {
@@ -31,6 +30,7 @@
         "src/follow-collect.js",
         "src/relation-collect.js",
         "src/threads.js",
+        "src/quick-collect.js",
         "src/content.js"
       ],
       "run_at": "document_idle"

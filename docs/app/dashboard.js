@@ -41,7 +41,7 @@ async function load() {
   S.commentCheckIncomplete = incomplete;
   S.lastCommentLookAt = lookAt || 0;
   S.snapshots = snapshots; // PenData の読み込んである分（古い順。同じ配列）
-  Object.assign(S, { me, unreplied, dismissed, myComments, logs, settings: { autoCollect: true, finalizePrev: true, checkComments: true, recordMyComments: true, saveBodies: true, perkCheck: true, ...settings } });
+  Object.assign(S, { me, unreplied, dismissed, myComments, logs, settings: { autoCollect: true, finalizePrev: true, checkComments: true, recordMyComments: true, saveBodies: true, perkCheck: true, followRecord: false, relBlocked: 'hide', quickRecord: true, ...settings } });
   renderAll();
   startMigration();
 }
@@ -108,6 +108,7 @@ const TAB_DRAW = {
   comments: () => renderComments(),
   calendar: () => { if (typeof PenCalendar !== 'undefined') PenCalendar.render(); if (typeof PenMissions !== 'undefined') PenMissions.render(); },
   crew: () => { if (window.PenPerks) window.PenPerks.render(); },
+  follow: () => { if (typeof PenFollowView !== 'undefined') PenFollowView.render(); if (typeof PenRelationView !== 'undefined') PenRelationView.render(); if (typeof PenLinksRecord !== 'undefined') PenLinksRecord.render(); }, // 試作：つながり（拡張機能版だけ）
   data: () => { if (typeof PenSettings !== 'undefined') PenSettings.render(); renderData(); if (window.PenBodies && window.PenBodies.renderExport) window.PenBodies.renderExport(); if (typeof PenAccount !== 'undefined') PenAccount.render(); },
 };
 /** そのタブを描く（描いてあって、データが変わっていなければ何もしない） */
@@ -135,7 +136,11 @@ function renderAll() {
 }
 
 /* ---------------- v0.6.2 E：カードを折りたたむ（たたんだ状態は設定に記録） ---------------- */
-const FOLD_CARDS = ['ratesCard', 'periodCard', 'growthCard', 'compareCard'];
+const FOLD_CARDS = ['ratesCard', 'periodCard', 'growthCard', 'compareCard',
+  'linksCard', 'followHeadCard', 'followMapCard', 'followLogCard', 'followListCard', 'relCard', 'relBlockedCard', 'relExportCard']; // つながりのタブ（1.1.0）
+/** はじめからたたんでおくカード（ひらくと folded に false を記録する） */
+const FOLD_DEFAULT = { relBlockedCard: true };
+const isFolded = (f, id) => (f && typeof f[id] === 'boolean' ? f[id] : !!FOLD_DEFAULT[id]);
 /** S.settings の中の、変えた項目だけを記録する（v0.6.2 F：ほかの項目は記録されている今の値のまま） */
 const saveSettings = (...keys) => PenStore.patchSettings(Object.fromEntries(keys.map((k) => [k, S.settings[k]])));
 /** 設定を1項目だけ変えて記録する（ほかの項目は、記録されている今の値のまま） */
@@ -156,7 +161,7 @@ function applyFolds() {
       b.type = 'button'; b.className = 'btn small fold-btn'; b.dataset.fold = id;
       head.appendChild(b);
     }
-    const folded = !!f[id];
+    const folded = isFolded(f, id);
     card.classList.toggle('folded', folded);
     if (b) { b.textContent = folded ? 'ひらく ▾' : 'たたむ ▴'; b.setAttribute('aria-expanded', String(!folded)); b.setAttribute('aria-label', `${(head.querySelector('h2') || {}).textContent || ''}を${folded ? 'ひらく' : 'たたむ'}`.trim()); }
   }
@@ -166,10 +171,11 @@ document.addEventListener('click', async (e) => {
   if (!b) return;
   const id = b.dataset.fold;
   const f = { ...((S.settings && S.settings.folded) || {}) };
-  if (f[id]) delete f[id]; else f[id] = true;
+  const next = !isFolded(f, id);
+  if (next === !!FOLD_DEFAULT[id]) delete f[id]; else f[id] = next;
   await setSetting('folded', f);
   applyFolds();
-  if (!f[id] && typeof PenPeriods !== 'undefined') PenPeriods.render();
+  if (!next && typeof PenPeriods !== 'undefined') PenPeriods.render();
 });
 /** 期間の選択の固定：上の見出しの高さのすぐ下に止める */
 function watchHeadHeight() {
@@ -194,6 +200,7 @@ const previous = () => S.snapshots[S.snapshots.length - 2] || null;
 
 /* ---------------- 概要 ---------------- */
 function renderOverview() {
+  if (typeof PenQuickView !== 'undefined') PenQuickView.render(); // 1.2.0：ひと目で見る（概要の上半分）
   const cur = latest(), prev = previous();
   $('#emptyState').hidden = !!cur;
   $('#kpis').innerHTML = '';
@@ -343,7 +350,8 @@ function renderComments() {
   }
   const notes = [...byNote.values()].sort((a, b) => b.last.localeCompare(a.last));
   $('#myCommentsMeta').textContent = `${notes.length}記事`;
-  $('#myCommentsList').innerHTML = notes.length ? notes.map((g) => {
+  $('#myCommentsMore').hidden = notes.length <= myCommentsShown;
+  $('#myCommentsList').innerHTML = notes.length ? notes.slice(0, myCommentsShown).map((g) => {
     const replies = g.activity.filter((a) => a.kind === 'reply').length;
     const likes = g.activity.filter((a) => a.kind === 'like').length;
     return `<div class="group">
@@ -354,6 +362,7 @@ function renderComments() {
     </div>`;
   }).join('') : '<p class="meta">まだ記録がありません。</p>';
 }
+let myCommentsShown = 20; // 「自分がコメントした記事」：はじめは20件・「もっと見る」で50件ずつ（1.1.0）
 const maxDate = (items) => items.reduce((a, c) => ((c.createdAt || '') > a ? c.createdAt : a), '');
 
 /** 0.6.1 までに記録した動作ログの言葉を、今の言葉にして表示する（v0.6.2 H。記録そのものは変えない） */
@@ -423,6 +432,7 @@ async function csvAllBlob() {
 }
 
 const ACTIONS = {
+  'more-my-comments': () => { myCommentsShown += 50; renderComments(); },
   'goto-restore': () => {
     const t = $('.tabs button[data-tab="data"]'); if (t) t.click();
     const f = $('#importFile'); const box = f && f.closest('.card');

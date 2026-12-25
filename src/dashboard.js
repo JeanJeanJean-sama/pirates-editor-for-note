@@ -41,7 +41,7 @@ async function load() {
   S.commentCheckIncomplete = incomplete;
   S.lastCommentLookAt = lookAt || 0;
   S.snapshots = snapshots; // PenData の読み込んである分（古い順。同じ配列）
-  Object.assign(S, { me, unreplied, dismissed, myComments, logs, settings: { autoCollect: true, finalizePrev: true, checkComments: true, recordMyComments: true, saveBodies: true, perkCheck: true, followRecord: false, relBlocked: 'hide', ...settings } });
+  Object.assign(S, { me, unreplied, dismissed, myComments, logs, settings: { autoCollect: true, finalizePrev: true, checkComments: true, recordMyComments: true, saveBodies: true, perkCheck: true, followRecord: false, relBlocked: 'hide', quickRecord: true, ...settings } });
   renderAll();
   startMigration();
 }
@@ -200,6 +200,7 @@ const previous = () => S.snapshots[S.snapshots.length - 2] || null;
 
 /* ---------------- 概要 ---------------- */
 function renderOverview() {
+  if (typeof PenQuickView !== 'undefined') PenQuickView.render(); // 1.2.0：ひと目で見る（概要の上半分）
   const cur = latest(), prev = previous();
   $('#emptyState').hidden = !!cur;
   $('#kpis').innerHTML = '';

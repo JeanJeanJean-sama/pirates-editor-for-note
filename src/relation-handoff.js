@@ -15,12 +15,11 @@ var PenHandoff = (() => {
   /** 受け渡しの相手（manifest の externally_connectable と同じにする） */
   const URL_FV = 'https://followverse.jeanjeanjean.workers.dev/';
   const ORIGINS = ['https://followverse.jeanjeanjean.workers.dev'];
-  /** 試す版だけ：自分のパソコンの中の Followverse（ストアに出すときは manifest とここから外す） */
-  const DEV_ORIGIN = /^http:\/\/localhost(:\d{1,5})?$/;
+  /** 1.2.0：試す版のための自分のパソコンの中の Followverse（http://localhost）は、ストアに出すので外した */
   const TTL_MS = 2 * 60e3;
   const TYPE = 'PEN_RELATIONS_GET';
 
-  const allowedOrigin = (origin) => ORIGINS.includes(String(origin || '')) || DEV_ORIGIN.test(String(origin || ''));
+  const allowedOrigin = (origin) => ORIGINS.includes(String(origin || ''));
 
   /** 1回きりの合言葉（英数字32文字） */
   function makeToken() {
@@ -44,6 +43,6 @@ var PenHandoff = (() => {
     return { ok: true };
   }
 
-  return { URL_FV, ORIGINS, DEV_ORIGIN, TTL_MS, TYPE, allowedOrigin, makeToken, openUrl, check };
+  return { URL_FV, ORIGINS, TTL_MS, TYPE, allowedOrigin, makeToken, openUrl, check };
 })();
 if (typeof module !== 'undefined') module.exports = PenHandoff;

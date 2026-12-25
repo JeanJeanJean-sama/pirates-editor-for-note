@@ -180,7 +180,8 @@ async function extTokenTests() {
   {
     const empty = makeModel({ articles: 0 });
     const { ctx, fake, dash } = await setup(empty, { jwt: true });
-    await openNote(ctx, dash, `(async () => (await NDB.kvGet('logs', [])).length > 0)()`);
+    // 1.2.0：ひと目の画面の数字を読んだログが先に出るので、それ以外のログを待つ
+    await openNote(ctx, dash, `(async () => (await NDB.kvGet('logs', [])).some((l) => !/ひと目の画面/.test(l.message)))()`);
     const l = await logsOf(dash);
     ok(fake.log.auth === 1 && !(await dash.evaluate((d) => NDB.get('snapshots', d), TODAY)), `取り直しても0件：記録しない（取り直し ${fake.log.auth}回）`);
     ok(l.some((x) => x.message.includes('取り直しても0件')), '取り直しても0件：動作ログに理由');

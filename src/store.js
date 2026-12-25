@@ -3,7 +3,7 @@
  * chrome.* のAPIは使わない。db.js（NDB）の後に読み込む。
  * ============================================================ */
 const PenStore = (() => {
-  const DEFAULT_SETTINGS = { autoCollect: true, finalizePrev: true, checkComments: true, recordMyComments: true, saveBodies: true, perkCheck: true, followRecord: false, relBlocked: 'hide' };
+  const DEFAULT_SETTINGS = { autoCollect: true, finalizePrev: true, checkComments: true, recordMyComments: true, saveBodies: true, perkCheck: true, followRecord: false, relBlocked: 'hide', quickRecord: true };
   const LOG_LIMIT = 200;
 
   async function getState() {
@@ -24,6 +24,8 @@ const PenStore = (() => {
     const [relForce, blockForce, outForce] = await Promise.all([NDB.kvGet('relForce', false), NDB.kvGet('blockForce', false), NDB.kvGet('outForce', false)]); // 1.1.0 関係性の記録・ブロックした人を調べる（relation-calc.js）
     // v0.6.2 K：通知の1ページ目を読んだ時刻・どこまで読んだか・最後にコメントを確かめた時刻
     const [lastQuickNoticeAt, quickNoticeSeenAt, lastCommentLookAt, finalWait] = await Promise.all([NDB.kvGet('lastQuickNoticeAt', 0), NDB.kvGet('quickNoticeSeenAt', ''), NDB.kvGet('lastCommentLookAt', 0), NDB.kvGet('finalWait', null)]);
+    // 1.2.0 ひと目の画面（quick-collect.js）：前に読んだ時刻・アカウントだけを渡す
+    const [quick, quickForce, magazines, recordAcc] = await Promise.all([NDB.kvGet('quick', null), NDB.kvGet('quickForce', false), NDB.kvGet('magazines', null), NDB.kvGet('recordAccount', null)]);
     let latest = lastSnap || null;
     if (latest && PenData.calc.isCompact(latest)) {
       const arts = new Map((await NDB.getAll('articles')).map((a) => [a.key, a]));
@@ -37,6 +39,9 @@ const PenStore = (() => {
       lastCommentCheckAt, lastNoticeScanAt, lastNoticeSeenAt, pageChecks, forceRun, commentCheckIncomplete, noticeScanVersion,
       bodyKeys, bodyQueue, perk, perkForce, accountSeen, threadReplies, followForce, relForce, blockForce, outForce,
       lastQuickNoticeAt, quickNoticeSeenAt, lastCommentLookAt, finalWait,
+      quick: quick ? { at: quick.at, today: quick.today, urlname: quick.urlname } : null, quickForce,
+      magazinesDate: magazines ? magazines.date : '', magazinesAccount: magazines ? String(magazines.urlname || '').toLowerCase() : '',
+      recordUrlname: recordAcc ? recordAcc.urlname : '',
     };
   }
 

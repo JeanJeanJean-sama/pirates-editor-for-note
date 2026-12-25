@@ -48,7 +48,7 @@ chrome.runtime.onMessageExternal.addListener((msg, sender, sendResponse) => {
 });
 
 /** 保存の前の最後の見張り：直近の確認が「記録するアカウント」と違えば保存しない（v0.6.0 ⑫） */
-const GUARDED = new Set(['SAVE_FINAL', 'FINAL_CANDIDATES', 'CUSTOM_FIX_CANDIDATES', 'SAVE_ME', 'SAVE_SNAPSHOT', 'SAVE_UNREPLIED', 'SAVE_MY_COMMENTS', 'SAVE_THREAD_REPLIES', 'SAVE_THREADS', 'SAVE_BODY', 'SAVE_FOLLOW', 'SAVE_REL', 'SAVE_BLOCK', 'SAVE_OUT_LIKES', 'SAVE_OUT_COMMENT']);
+const GUARDED = new Set(['SAVE_FINAL', 'FINAL_CANDIDATES', 'CUSTOM_FIX_CANDIDATES', 'SAVE_ME', 'SAVE_SNAPSHOT', 'SAVE_UNREPLIED', 'SAVE_MY_COMMENTS', 'SAVE_THREAD_REPLIES', 'SAVE_THREADS', 'SAVE_BODY', 'SAVE_FOLLOW', 'SAVE_REL', 'SAVE_BLOCK', 'SAVE_OUT_LIKES', 'SAVE_OUT_COMMENT', 'SAVE_QUICK', 'SAVE_MAGAZINES']);
 const GUARDED_KV = new Set(['perk']);
 let claimChain = Promise.resolve();
 async function accountName() { const a = await NDB.kvGet('recordAccount', null); return a ? a.urlname : ''; }
@@ -82,6 +82,19 @@ async function handle(msg, sender) {
     case 'SAVE_MY_COMMENTS': { const a = await accountName(); await PenStore.saveMyComments(p.records.map((r) => PenStore.stamp(r, a))); return {}; }
 
     case 'SET_KV': await NDB.kvSet(p.key, p.value); return {};
+
+    // 1.2.0 ひと目の画面：記録するアカウントのものだけ（GUARDED で見張る）
+    case 'SAVE_QUICK': {
+      const acc = await accountName();
+      if (!acc || String(p.quick && p.quick.urlname).toLowerCase() !== String(acc).toLowerCase()) return { ok: false, error: '記録するアカウントと違うため記録しませんでした' };
+      await NDB.kvSet('quick', p.quick); return { ok: true };
+    }
+    case 'SAVE_MAGAZINES': {
+      const acc = await accountName();
+      if (!acc || String(p.magazines && p.magazines.urlname).toLowerCase() !== String(acc).toLowerCase()) return { ok: false, error: '記録するアカウントと違うため記録しませんでした' };
+      await NDB.kvSet('magazines', p.magazines); return { ok: true };
+    }
+    case 'RUN_QUICK': await NDB.kvSet('quickForce', true); return runNow(false);
 
     case 'SAVE_THREAD_REPLIES': await PenStore.saveThreadReplies(p.items); await refreshBadge(); return {};
 

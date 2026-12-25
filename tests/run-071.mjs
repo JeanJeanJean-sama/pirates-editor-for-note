@@ -80,7 +80,7 @@ async function fixLive() {
   ok(!!snap, `note.com を開くと今日（${TODAY}）の記録ができる`);
   ok(snap && snap.totals.pv === want.totals.pv && snap.totals.imp === want.totals.imp && snap.totals.articles === want.totals.articles, `今日の累計が CUSTOM の値（PV ${snap && snap.totals.pv} ＝ ${want.totals.pv}、インプレッション ${snap && snap.totals.imp} ＝ ${want.totals.imp}）`);
   ok(snap && snap.via === 'custom', '今日の記録に印 via: "custom"');
-  const listQ = fake.log.gql.filter((g) => g.vars.unit);
+  const listQ = fake.log.gql.filter((g) => g.vars.unit && g.kind === 'list' && g.vars.first !== 20); // 1.2.0：ひと目の画面の集計・直近20本は数えない
   ok(listQ.length && listQ.every((g) => g.vars.unit === 'CUSTOM' && g.vars.date === '2014-04-01T00:00:00.000Z' && /T00:00:00\.000Z$/.test(endOf(g))), `問い合わせは CUSTOM（2014/4/1〜その日）だけ（${[...new Set(listQ.map((g) => g.vars.unit))].join(',')}）`);
   const todayQ = listQ.filter((g) => endOf(g).startsWith(TODAY));
   ok(todayQ.length === Math.ceil(model.arts.length / 100), `問い合わせの数が今までと同じ（記録1回で 記事数÷100＝${Math.ceil(model.arts.length / 100)}回。${todayQ.length}回）`);
@@ -137,7 +137,7 @@ async function fixRestore() {
   const L = await logs(dash);
   const fixLog = L.filter((m) => m.includes('10月からの記録を、noteの正しい累計で直しました'));
   ok(fixLog.length === 1 && fixLog[0].includes(`${wrongDays.length}日分`), `ログに1回「10月からの記録を、noteの正しい累計で直しました（${wrongDays.length}日分）」（${fixLog.join(' / ')}）`);
-  const q1 = fake.log.gql.slice(n0).filter((g) => g.vars.unit);
+  const q1 = fake.log.gql.slice(n0).filter((g) => g.vars.unit && g.kind === 'list' && g.vars.first !== 20);
   ok(q1.length === wrongDays.length * Math.ceil(model.arts.length / 100), `直すための問い合わせは 日数×記事数÷100（${q1.length}回）`);
   const pvAfter = await monthPv(dash);
   ok(pvAfter > 0 && pvAfter === rightSnap(model, FIX_END_OF_TEST()).totals.pv - rightSnap(model, '2026-09-30').totals.pv, `直した後：10月の期間の動きの PV がプラスで CUSTOM の差と一致（${pvAfter}）`);

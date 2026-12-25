@@ -125,6 +125,8 @@
         renewed = true; token = await ensureToken(true); i--; continue;
       }
       last = `HTTP ${res.status} ${(json && json.errors || []).map((e) => e.message).join(', ')}`;
+      // 項目の名前を断られた（note が項目をやめた）ときは、聞き直しても同じなので待たずに返す（1.2.0）
+      if (/Cannot query field|Unknown argument|Unknown type/i.test(last)) break;
       if (i < tries) await sleep(2000 * 2 ** (i - 1));
     }
     throw new Error(`GraphQL エラー: ${last}`);
@@ -730,6 +732,29 @@
     }
   }
 
+  /* ---------- ひと目の画面の速い数字（1.2.0）。quick-collect.js ----------
+   * アカウントの確認のすぐ後、毎日の記録より先に読む（問い合わせ4回）。前に読んでから3時間たったとき・「今すぐ」のときだけ */
+  const QUICK_EVERY_MS = 3 * 3600e3;
+  const me0 = (state) => (state.me && state.me.urlname) || '';
+  const quickDue = (state, force) => force || state.quickForce || !state.quick || String(state.quick.urlname).toLowerCase() !== String(state.recordUrlname || me0(state)).toLowerCase() || Date.now() - (Date.parse(state.quick.at) || 0) > QUICK_EVERY_MS || state.quick.today !== jstToday();
+  async function checkQuick(me) {
+    if (typeof PenQuickCollect === 'undefined') return;
+    const t0 = Date.now();
+    const got = await PenQuickCollect.collect({ gql, today: jstToday() });
+    const r = await send('SAVE_QUICK', { quick: { ...got, urlname: me.urlname } });
+    if (r && r.ok === false) throw new Error(r.error);
+    log('info', `ひと目の画面の数字を読みました（日・週・月の集計と直近の${got.notes.length}本。${Math.round((Date.now() - t0) / 1000)}秒）`);
+  }
+  /** マガジンのフォロワー数（1日1回。毎日の記録の後） */
+  async function checkMagazines(me, state, force) {
+    if (typeof PenQuickCollect === 'undefined') return;
+    if (!force && state.magazinesDate === jstToday() && state.magazinesAccount === String(me.urlname).toLowerCase()) return;
+    const list = await PenQuickCollect.readMagazines({ getJson, me });
+    const r = await send('SAVE_MAGAZINES', { magazines: { urlname: me.urlname, date: jstToday(), at: new Date().toISOString(), list } });
+    if (r && r.ok === false) throw new Error(r.error);
+    log('info', `マガジンのフォロワー数を読みました（${list.length}誌）`);
+  }
+
   /* ---------- 実行制御 ---------- */
   /** 通知の noticed_at と同じ書き方（日本時間・+09:00）の今の時刻 */
   const jstNow = () => `${new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 19)}+09:00`;
@@ -853,7 +878,7 @@
 
       let needSnapshot = force || (s.autoCollect && (!state.latestSnapshot || state.latestSnapshot.date !== jstToday()));
       // 記録するものが何もない設定なら、noteに何も問い合わせない
-      const anything = needSnapshot || s.autoCollect || s.checkComments || s.recordMyComments || s.saveBodies || (state.bodyQueue || []).length || s.perkCheck !== false || state.perkForce || s.followRecord !== false || state.followForce || state.relForce || state.blockForce || state.outForce;
+      const anything = needSnapshot || s.autoCollect || s.checkComments || s.recordMyComments || s.saveBodies || s.quickRecord !== false || state.quickForce || (state.bodyQueue || []).length || s.perkCheck !== false || state.perkForce || s.followRecord !== false || state.followForce || state.relForce || state.blockForce || state.outForce;
       if (!anything) return;
       // 記録の前のアカウント確認（OFFにはできない）。違えば何も記録しない
       const cur = await currentAccount(state);
@@ -871,6 +896,12 @@
       // v0.7.1：今日の記録が CUSTOM で取ったものでなければ（0.7.0 の ALL の記録・復元した β版の記録）、取り直す
       const refixToday = !needSnapshot && s.autoCollect && state.latestSnapshot && state.latestSnapshot.date === jstToday() && state.latestSnapshot.date >= CUSTOM_FIX_FROM && state.latestSnapshot.via !== 'custom';
       if (refixToday) needSnapshot = true;
+      // 1.2.0：ひと目の画面の速い数字を、毎日の記録より先に読む（読めなくても、ほかの記録は続ける）
+      if ((s.quickRecord !== false || state.quickForce) && quickDue(state, force)) {
+        try { await checkQuick(me); } catch (e) { if (String(e.message).includes('NOT_LOGGED_IN')) throw e; if (e.message !== 'EMPTY') log('warn', `ひと目の画面の数字を読めませんでした: ${e.message}`); }
+        if (state.quickForce) await send('SET_KV', { key: 'quickForce', value: false });
+      }
+
       let snap = null;
       if (needSnapshot) {
         snap = await collectSnapshot(me);
@@ -917,6 +948,7 @@
       const n = await saveBodies((await send('GET_STATE')).state, s);
       if (n) log('info', `記事の本文を ${n} 件記録しました`);
       if (s.recordMyComments || s.checkComments) await recordMyCommentsOnPage(me, fresh);
+      if (s.quickRecord !== false || state.quickForce) try { await checkMagazines(me, fresh, force || state.quickForce); } catch (e) { if (!String(e.message).includes('NOT_LOGGED_IN')) log('warn', `マガジンのフォロワー数を読めませんでした: ${e.message}`); }
       if (s.perkCheck !== false) try { await checkPerk(me, s); } catch (e) { if (!String(e.message).includes('NOT_LOGGED_IN')) log('warn', `称号の確認に失敗: ${e.message}`); }
       if (s.followRecord !== false || state.followForce) try { await checkFollow(me, s); } catch (e) { if (e.message === 'STOPPED') await send('SET_KV', { key: 'followProgress', value: { stopped: true, at: Date.now() } }); else { send('SET_KV', { key: 'followProgress', value: { failed: true, at: Date.now() } }).catch(() => {}); if (!String(e.message).includes('NOT_LOGGED_IN')) log('warn', `フォロー・フォロワーの一覧の記録に失敗: ${e.message}`); } }
       if (state.relForce) try { await checkRelation(me); } catch (e) { if (!String(e.message).includes('NOT_LOGGED_IN')) log('warn', `スキ・コメントをくれた人の記録に失敗: ${e.message}`); }

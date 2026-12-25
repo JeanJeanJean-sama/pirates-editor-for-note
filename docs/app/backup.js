@@ -36,6 +36,8 @@ const PenBackup = (() => {
    *  byId      … id ごとに足す（同じ id はバックアップで上書き、それ以外は残す）
    *  beta      … β版からの特典（付いている方を残す。消さない）
    *  account   … 記録するアカウント（今が空のときだけ。account.js の afterRestore が入れる）
+   *  newer     … 時刻（at）の新しい方
+   *  newerKeys … キーごとに、調べた日時（checkedAt）の新しい方
    */
   const KV = [
     { key: 'me', how: 'ifEmpty', empty: null },
@@ -49,6 +51,21 @@ const PenBackup = (() => {
     { key: 'recordAccount', how: 'account', empty: null },
     { key: 'betaPerk', how: 'beta', empty: null },
     { key: 'images', how: 'keys', empty: {} }, // v0.7.2 入隊証・手配書の画像（設定の backupImages が false なら入れない）
+    // フォロー・フォロワーの一覧（試作・1.0.0 の後に入れる予定。follow-calc.js）
+    { key: 'follow', how: 'newer', empty: null },
+    { key: 'followPeople', how: 'unionKeep', empty: {} },
+    { key: 'followLog', how: 'byId', empty: [] },
+    { key: 'followDaily', how: 'unionKeep', empty: {} },
+    // 関係性の記録（1.1.0。relation-calc.js）。記事ごと・人ごとに足す（同じ記事・同じ人はバックアップの方）
+    { key: 'relArticles', how: 'union', empty: {} },
+    { key: 'relPeople', how: 'union', empty: {} },
+    // ブロックした人を調べた結果（1.1.0）。人ごとに、調べた日時（checkedAt）の新しい方
+    { key: 'blockCheck', how: 'newerKeys', empty: {} },
+    // 自分がスキ・コメントした人（1.1.0。relation-out.js）
+    { key: 'outLikes', how: 'newer', empty: null },
+    { key: 'outPeople', how: 'union', empty: {} },
+    { key: 'outComments', how: 'newerKeys', empty: {} },
+    { key: 'myIcon', how: 'newer', empty: null }, // 自分のアイコンのURL（1.1.0）
   ];
 
   /** kv の合わせ方（テストで直接呼べる） */
@@ -60,6 +77,12 @@ const PenBackup = (() => {
       case 'union': return { ...(cur || {}), ...(bak || {}) };
       case 'unionKeep': return { ...(bak || {}), ...(cur || {}) };
       case 'ifEmpty': return cur == null ? bak : cur;
+      case 'newerKeys': {
+        const out = { ...(cur || {}) };
+        for (const [k, v] of Object.entries(bak || {})) if (!out[k] || String((v && v.checkedAt) || '') > String((out[k] && out[k].checkedAt) || '')) out[k] = v;
+        return out;
+      }
+      case 'newer': return cur == null || (bak && String(bak.at || '') > String(cur.at || '')) ? bak : cur; // 時刻（at）の新しい方
       case 'account': return cur == null ? bak : cur;
       case 'byId': {
         const byId = new Map((Array.isArray(cur) ? cur : []).filter((p) => p && p.id).map((p) => [p.id, p]));

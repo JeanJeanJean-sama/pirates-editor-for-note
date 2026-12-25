@@ -15,7 +15,7 @@ const PenSettings = (() => {
   const map = () => ({ mode: 'diag', minImp: 100, minPv: 10, ...(st().mapGuide || {}) });
   const featuresOff = () => Object.entries(st().features || {}).filter(([, v]) => v === false).length;
   const colorsChanged = () => Object.keys(st().colors || {}).length;
-  const folded = () => Object.keys(st().folded || {}).length;
+  const folded = () => Object.values(st().folded || {}).filter(Boolean).length;
 
   /** 一覧の行。control は、その場で変える部品（無ければ「その場所へ」だけ） */
   const ROWS = [
@@ -28,12 +28,12 @@ const PenSettings = (() => {
     { key: 'periodValue', group: '概要', name: '期間の動きの日ごとのグラフの数え方', control: 'select', options: [['diff', '増えた数'], ['total', '累計（線グラフ）']], get: () => (st().periodValue === 'total' ? 'total' : 'diff'), set: (v) => { S.settings.periodValue = v; return ['periodValue']; } },
     { key: 'compareBar', group: '概要', name: '期間ごとの比較の「全体の合計」の棒の数字', control: 'select', options: [['imp', 'インプレッション'], ['pv', 'PV'], ['like', 'スキ'], ['comment', 'コメント']], get: () => (['imp', 'pv', 'like', 'comment'].includes(st().compareBar) ? st().compareBar : 'pv'), set: (v) => { S.settings.compareBar = v; return ['compareBar']; } },
     { key: 'pubAvg', group: '概要', name: '期間ごとの比較の「公開した記事の平均」の数字の時点', control: 'select', options: [['total', '今の累計'], ['day7', '公開から7日目']], get: () => (st().pubAvg === 'day7' ? 'day7' : 'total'), set: (v) => { S.settings.pubAvg = v; return ['pubAvg']; } },
-    { key: 'folded', group: '概要', name: 'たたんだカード', now: () => (folded() ? `${folded()}枚をたたんでいます` : 'たたんでいません'), action: ['すべてひらく', async () => { S.settings.folded = {}; await saveSettings('folded'); applyFolds(); }] },
+    { key: 'folded', group: '概要', name: 'たたんだカード', now: () => (folded() ? `${folded()}枚をたたんでいます` : 'たたんでいません'), action: ['すべてひらく', async () => { S.settings.folded = Object.fromEntries(Object.keys(FOLD_DEFAULT).map((k) => [k, false])); await saveSettings('folded'); applyFolds(); }] },
     { key: 'mapGuide', group: '記事', name: 'マップの補助線', control: 'select', options: [['diag', '斜めの線（％の目安）'], ['quad', '4つの区画']], get: () => map().mode, set: (v) => { S.settings.mapGuide = { ...map(), mode: v }; return ['mapGuide']; }, now: () => `4つの区画で除く記事：インプレッション ${fmt(map().minImp)}未満・PV ${fmt(map().minPv)}未満`, go: '#tab-map' },
     { key: 'share', group: '共有', name: '共有用に出す（文字・画像）', now: () => { const c = st().share || {}; return c.n ? `伸びた記事 上位${c.n}` : 'はじめの設定'; } },
     { key: 'shareColor', group: '共有', name: '共有用の画像の色', control: 'select', options: [['auto', '今の画面に合わせる'], ['light', '明るい'], ['dark', '暗い']], get: () => { const v = (st().share || {}).color; return v === 'light' || v === 'dark' ? v : 'auto'; }, set: (v) => { S.settings.share = { ...(st().share || {}), color: v }; return ['share']; } },
     { key: 'bodyExport', group: 'ダウンロード', name: '本文のダウンロード', now: () => { const c = st().bodyExport || {}; return `${c.format === 'md' ? 'Markdown' : 'CSV'}・${c.pack === 'zip' ? '記事ごとのZIP' : '1つのファイル'}`; }, go: '#bodyCard' },
-    { key: 'collect', group: 'noteとの通信', name: 'noteから記録する', now: () => ['autoCollect', 'finalizePrev', 'checkComments', 'recordMyComments', 'saveBodies', 'perkCheck'].filter((k) => st()[k] !== false).length + '/6 がON', go: '#collectCard', ext: true },
+    { key: 'collect', group: 'noteとの通信', name: 'noteから記録する', now: () => ['autoCollect', 'finalizePrev', 'checkComments', 'recordMyComments', 'saveBodies', 'perkCheck', 'followRecord', 'quickRecord'].filter((k) => st()[k] !== false).length + '/8 がON', go: '#collectCard', ext: true },
     { key: 'finalize', group: 'noteとの通信', name: '前の日の記録を確定する（その日の終わりの数字に直す。前の日の統計を読みます）', control: 'check', ext: true, get: () => st().finalizePrev !== false, set: (v) => { S.settings.finalizePrev = v; return ['finalizePrev']; } },
     { key: 'noticeEvery', group: 'noteとの通信', name: '通知を確かめる間隔（新しいコメント・返信に気づくため。noteを開いているときだけ）', control: 'select', ext: true, options: [['5', '5分'], ['15', '15分'], ['30', '30分'], ['60', '1時間']], get: () => String(st().noticeEveryMin || 5), set: (v) => { S.settings.noticeEveryMin = Number(v); return ['noticeEveryMin']; } },
     { key: 'badgeMineReplies', group: 'コメント', name: '「自分のコメントへの返信（未確認）」をアイコンの数字に入れる', control: 'check', get: () => st().badgeMineReplies !== false, set: (v) => { S.settings.badgeMineReplies = v; return ['badgeMineReplies']; } },

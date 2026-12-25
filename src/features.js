@@ -17,6 +17,7 @@ const PenFeatures = (() => {
   };
   /** sel：隠すところ。tab：タブごと隠す。own：その機能の設定を使う */
   const LIST = [
+    { group: '概要', key: 'quick', label: 'ひと目で見る（数字のカード・日週月のグラフ・直近に公開した20本・マガジン。拡張機能版だけ）', sel: ['#quickBox'], ext: true },
     { group: '概要', key: 'period', label: '期間の動き（期間の比較・日ごとの動き・累計のグラフ）', sel: ['#periodCard'] },
     { group: '概要', key: 'rates', label: '率（開封率・スキ率・コメント率）', own: true },
     { group: '概要', key: 'growth', label: '伸びた記事', sel: ['#growthCard'] },

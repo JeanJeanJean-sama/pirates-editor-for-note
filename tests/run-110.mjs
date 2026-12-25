@@ -231,7 +231,7 @@ function unitTests() {
 /* ==================== Followverse へ渡す（計算） ==================== */
 function handoffUnit() {
   console.log('■ Followverse へ渡す：相手と合言葉（relation-handoff.js）');
-  ok(H.allowedOrigin('https://followverse.jeanjeanjean.workers.dev') && H.allowedOrigin('http://localhost:8787') && H.allowedOrigin('http://localhost'), '相手：Followverse のアドレスと、試す版の localhost');
+  ok(H.allowedOrigin('https://followverse.jeanjeanjean.workers.dev') && !H.allowedOrigin('http://localhost:8787') && !H.allowedOrigin('http://localhost'), '相手：Followverse のアドレスだけ（1.2.0 から localhost は外した）');
   ok(!H.allowedOrigin('https://followverse.jeanjeanjean.workers.dev.evil.example') && !H.allowedOrigin('http://followverse.jeanjeanjean.workers.dev') && !H.allowedOrigin('https://note.com') && !H.allowedOrigin('http://localhost.evil.example') && !H.allowedOrigin('') && !H.allowedOrigin(undefined), 'ほかのアドレスは断る（似た名前・http・note.com・空）');
   const t = H.makeToken();
   ok(/^[0-9a-f]{32}$/.test(t) && t !== H.makeToken(), '合言葉は毎回ちがう32文字');
@@ -303,7 +303,7 @@ async function thumbTests() {
   await note.goto('https://note.com/again');
   let n = 0; for (let i = 0; i < 80; i++) { n = (await page.evaluate(() => NDB.getAll('snapshots'))).length; if (n) break; await sleep(500); }
   a = await arts();
-  ok(n === 1 && fake.log.refused === 4 && fake.log.gql.length > g && a[k0].eyecatch === T(1), '画像の項目が断られたら、画像なしで聞き直して記録する（前の画像は残る）');
+  ok(n === 1 && fake.log.refused === 1 && fake.log.gql.length > g && a[k0].eyecatch === T(1), '画像の項目が断られたら、待たずに（1.2.0）画像なしで聞き直して記録する（前の画像は残る）');
   await ctx.close();
 }
 
@@ -868,10 +868,10 @@ async function extTests() {
 function fileTests() {
   console.log('■ 版・権限・Web版');
   const man = JSON.parse(read('manifest.json'));
-  ok(man.version === '1.1.0', `版の番号 ${man.version}`);
+  ok(/^1\.[1-9]\d*\.\d+$/.test(man.version), `版の番号 ${man.version}`);
   ok(JSON.stringify(man.permissions) === '["unlimitedStorage"]' && JSON.stringify(man.host_permissions) === '["https://note.com/*"]', '権限は増えていない');
   ok(man.content_scripts[0].js.includes('src/relation-collect.js'), 'content script に relation-collect.js');
-  ok(JSON.stringify(man.externally_connectable) === JSON.stringify({ matches: ['https://followverse.jeanjeanjean.workers.dev/*', 'http://localhost/*'] }), '話しかけられるのは Followverse と（試す版だけ）localhost');
+  ok(JSON.stringify(man.externally_connectable) === JSON.stringify({ matches: ['https://followverse.jeanjeanjean.workers.dev/*'] }), '話しかけられるのは Followverse だけ（1.2.0 から localhost は外した）');
   ok(man.externally_connectable.matches.every((m) => H.allowedOrigin(new URL(m.replace('/*', '')).origin)), 'manifest と relation-handoff.js の相手が同じ');
   execSync('node tools/build-web.mjs', { cwd: ROOT, stdio: 'ignore' });
   const idx = readFileSync(join(ROOT, 'docs', 'index.html'), 'utf8');
