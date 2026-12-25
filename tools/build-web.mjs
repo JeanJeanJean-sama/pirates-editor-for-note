@@ -63,6 +63,9 @@ must('<script src="guide.js"></script>', '<script src="app/guide.js"></script>')
 must('<script src="bodies.js"></script>', '<script src="app/bodies.js"></script>');
 must('<script src="enlist-draw.js"></script>', '<script src="app/enlist-draw.js"></script>');
 must('<script src="perks.js"></script>', '<script src="app/perks.js"></script>\n<script src="app/webapp.js"></script>');
+// フォロー・フォロワー（つながり。試作）は拡張機能版だけ。Web版には入れない（タブと画面は ext-only で隠れる）
+must('<script src="quick-calc.js"></script>\n<script src="quick-view.js"></script>\n', ''); // 1.2.0 ひと目で見る（拡張機能版だけ）
+must('<script src="follow-calc.js"></script>\n<script src="follow-view.js"></script>\n<script src="relation-calc.js"></script>\n<script src="relation-out.js"></script>\n<script src="relation-handoff.js"></script>\n<script src="relation-view.js"></script>\n<script src="links-record.js"></script>\n', '');
 must('<script src="theme-boot.js"></script>', '<script src="app/theme-boot.js"></script>');
 must(`<h1>Pirates' Editor for note <span class="meta">Pen</span></h1>`, `<h1>Pirates' Editor for note <span class="meta">Pen Web</span></h1>`);
 writeFileSync(join(OUT, 'index.html'), html);

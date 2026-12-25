@@ -66,10 +66,46 @@ export function answer(model, v, opts = {}) {
       if (septBug && d >= '2026-10-01') { const s = model.sumRange(a.key, '2026-09-01', '2026-09-30'); for (const k of model.NUMS) c[k] -= s[k]; }
       return pick(a, c);
     });
+  } else if (v.unit === 'LAST_28_DAYS') { // 1.2.0：直近に公開した20本（その28日の数字）
+    const from = day(v.date), to = today;
+    rows = model.arts.filter((a) => a.pub <= to).map((a) => pick(a, model.sumRange(a.key, from, to)));
   } else throw new Error(`unit ${v.unit}`);
   rows.sort((x, y) => y.a.pub.localeCompare(x.a.pub) || y.a.key.localeCompare(x.a.key));
-  return rows.map(({ a, vals }) => ({ node: { note: { key: a.key, title: a.title, status: 'published', publishedAt: a.publishedAt, link: { absoluteUrl: a.url } },
+  return rows.map(({ a, vals }) => ({ node: { note: { key: a.key, title: a.title, status: 'published', publishedAt: a.publishedAt, link: { absoluteUrl: a.url }, ...(a.thumb ? { thumbnailImage: { url: a.thumb } } : {}) },
     metrics: { pageViewCount: vals.pv, impressionCount: vals.imp, likeCount: vals.like, commentCount: vals.comment, salesAmount: vals.sales } } }));
+}
+
+/**
+ * 1.2.0：ダッシュボードの全体の集計（dashboardSummary・dashboardMetricChart・dashboardNoteReferrersChart）。
+ * 2026/12/25 に本物で見た形：LAST_28_DAYS は日ごと28点、CUSTOM（90日）は最後の日で区切った週ごと、LAST_365_DAYS は月ごと（最初の月は途中から）。
+ * どこから読まれたかの labels は日ごと「m/d」（週の期間でも日ごと）、月ごと「YYYY/M」
+ */
+export function summaryAnswer(model, v, opts = {}) {
+  const today = opts.today || jstToday();
+  const day = (x) => String(x || '').slice(0, 10);
+  const start = day(v.date), end = v.endDate ? day(v.endDate) : today;
+  let pts = [], gran = 'DAY';
+  if (v.unit === 'LAST_28_DAYS') { for (let d = start; d <= end; d = addDays(d, 1)) pts.push({ s: d, e: d }); }
+  else if (v.unit === 'CUSTOM') { gran = 'WEEK'; for (let e = end; e >= start; e = addDays(e, -7)) { const s = addDays(e, -6) < start ? start : addDays(e, -6); pts.unshift({ s, e }); } }
+  else if (v.unit === 'LAST_365_DAYS') {
+    gran = 'MONTH';
+    for (let s = start; s <= end;) { const y = +s.slice(0, 4), m = +s.slice(5, 7); const last = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10); const e = last > end ? end : last; pts.push({ s, e }); s = addDays(last, 1); }
+  } else throw new Error(`summary unit ${v.unit}`);
+  const sum = (s, e) => { const o = { imp: 0, pv: 0, like: 0, comment: 0 }; for (const a of model.arts) { const r = model.sumRange(a.key, s, e); for (const k of Object.keys(o)) o[k] += r[k]; } return o; };
+  const vals = pts.map((p) => sum(p.s, p.e));
+  const chart = (k) => ({ granularity: gran, points: pts.map((p, i) => ({ startDate: p.s, endDate: p.e, value: vals[i][k] })) });
+  // どこから読まれたか：日ごとの PV を note.com 70%・Google 15%・no referrer 10%・X 3%・other の残り
+  const labelDays = []; if (gran === 'MONTH') pts.forEach((p) => labelDays.push(p)); else for (let d = start; d <= end; d = addDays(d, 1)) labelDays.push({ s: d, e: d });
+  const pvs = labelDays.map((p) => sum(p.s, p.e).pv);
+  const part = (r) => pvs.map((x) => Math.floor(x * r));
+  const nn = part(0.7), g = part(0.15), nr = part(0.1), x = part(0.03);
+  const ref = { legend: [], timeSeriesBarChart: {
+    labels: labelDays.map((p) => (gran === 'MONTH' ? `${+p.s.slice(0, 4)}/${+p.s.slice(5, 7)}` : `${+p.s.slice(5, 7)}/${+p.s.slice(8, 10)}`)),
+    data: [{ label: 'note.com', data: nn }, { label: 'Google', data: g }, { label: 'no referrer', data: nr }, { label: 'X', data: x }, { label: 'other', data: pvs.map((v2, i) => v2 - nn[i] - g[i] - nr[i] - x[i]) }],
+  } };
+  const tot = sum(pts[0].s, pts[pts.length - 1].e);
+  return { summary: { lastUpdatedAt: new Date().toISOString(), metrics: { impressionCount: tot.imp, pageViewCount: tot.pv, likeCount: tot.like, commentCount: tot.comment, salesAmount: 0 } },
+    imp: chart('imp'), pv: chart('pv'), like: chart('like'), comment: chart('comment'), ref };
 }
 
 /**
@@ -81,7 +117,7 @@ export async function installFakeNote(ctx, model, opts = {}) {
   //   loggedOut＝ログインしていない（印は gu、current_user と印の取り直しは 401）。印の取り直し POST /api/v3/graphql/auth は log.auth に数える
   const o = { septBug: true, floorDays: 30, tokenTtl: null, urlname: model.urlname, followers: 12, jwt: false, jwtTtlMs: 30 * 60e3, loggedOut: false, pageCookie: true, rejectStale: false, userGone: false, ...opts };
   //   pageCookie＝ページを読み込むと新しい印になる（false なら印の取り直しでだけ）。rejectStale＝古い印は 0件ではなく 401。userGone＝current_user が 401
-  const log = { gql: [], paths: [], tokens: 0, auth: 0, posts: [] };
+  const log = { gql: [], paths: [], tokens: 0, auth: 0, posts: [], refused: 0 };
   const b64 = (x) => Buffer.from(JSON.stringify(x)).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   const mkTok = (n) => (o.jwt || o.loggedOut ? `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64({ n, exp: Math.floor((Date.now() + (n === 0 ? o.jwtTtlMs : 30 * 60e3)) / 1000), ...(o.loggedOut ? { gu: true } : {}) })}.sig${n}` : `tok-${n}`);
   let token = mkTok(0), used = 0;
@@ -93,13 +129,30 @@ export async function installFakeNote(ctx, model, opts = {}) {
     const auth = (req.headers().authorization || '').replace(/^Bearer /, '');
     used++;
     const stale = o.loggedOut || auth !== token || (o.tokenTtl != null && used > o.tokenTtl);
-    log.gql.push({ at: Date.now(), vars: v, token: auth, stale });
+    log.gql.push({ at: Date.now(), vars: v, token: auth, stale, kind: /dashboardMetricChart/.test(body.query || '') ? 'quick' : /dashboardNoteListConnection/.test(body.query || '') ? 'list' : 'other' });
+    if (/thumbnailImage/.test(body.query || '') && opts.noThumb && ++log.refused) return json(route, { errors: [{ message: 'Cannot query field "thumbnailImage" on type "DashboardNoteListItem".' }] });
     if (stale && o.rejectStale) return route.fulfill({ status: 401, contentType: 'application/json', body: '{"errors":[{"message":"unauthorized"}]}' });
+    // 自分がスキした記事（本物の形。2026/12/24）。o.myLikes：[{ key, urlname, displayName, url, cc }]（urlname が無ければ退会した人）
+    if (/noteLikesConnection/.test(body.query || '')) {
+      if (stale) return json(route, { data: { viewer: null } });
+      const all = o.myLikes || [], off = Number(v.after || 0), end = off + (v.first || 10);
+      return json(route, { data: { viewer: { noteLikesConnection: { edges: all.slice(off, end).map((n) => ({ node: { note: { key: n.key, common: { commentCount: n.cc || 0, link: { absoluteUrl: `https://note.com/${n.urlname || 'x'}/n/${n.key}` } }, openContents: { title: n.title || `スキした記事 ${n.key}` }, creator: n.urlname ? { __typename: 'Creator', urlname: n.urlname, displayName: n.displayName || n.urlname, profileImage: { url: n.url || '' } } : { __typename: 'DeactivatedCreator' } } } })), pageInfo: { hasNextPage: end < all.length, endCursor: end < all.length ? String(end) : null } } } } });
+    }
+    if (/dashboardMetricChart/.test(body.query || '')) { // 1.2.0 ひと目の画面
+      log.quick = (log.quick || 0) + 1;
+      if (/dashboardNoteReferrersChart/.test(body.query) && o.noRef && ++log.refused) return json(route, { errors: [{ message: 'Cannot query field "dashboardNoteReferrersChart" on type "Query".' }] });
+      if (o.quickFail) return route.fulfill({ status: 500, contentType: 'application/json', body: '{"errors":[{"message":"boom"}]}' });
+      if (stale) { const e = { granularity: 'DAY', points: [] }; return json(route, { data: { summary: { lastUpdatedAt: null, metrics: { impressionCount: 0, pageViewCount: 0, likeCount: 0, commentCount: 0 } }, imp: e, pv: e, like: e, comment: e } }); } // 古い印：0件と同じく空で返す（一覧と同じ形にした）
+      const d = summaryAnswer(model, v, o);
+      if (!/dashboardNoteReferrersChart/.test(body.query)) delete d.ref;
+      return json(route, { data: d });
+    }
     if (!/dashboardNoteListConnection/.test(body.query || '')) return json(route, { data: {} });
     let edges = stale ? [] : answer(model, v, o);
     const off = Number(v.after || 0), first = v.first || 100;
     const page = edges.slice(off, off + first);
     const hasNext = off + first < edges.length;
+    if (/\bc: dashboardNoteListConnection/.test(body.query)) return json(route, { data: { c: { pageInfo: { hasNextPage: hasNext, endCursor: hasNext ? String(off + first) : null }, edges: page } } }); // 1.2.0 直近20本（名前を付けた問い合わせ）
     return json(route, { data: { dashboardNoteListConnection: { pageInfo: { hasNextPage: hasNext, endCursor: hasNext ? String(off + first) : null }, edges: page }, dashboardStatLastUpdatedTimes: { id: 'x', noteStatLastUpdatedAt: new Date().toISOString() } } });
   });
   await ctx.route('https://note.com/**', (route) => {
@@ -112,7 +165,13 @@ export async function installFakeNote(ctx, model, opts = {}) {
       token = mkTok(++log.tokens); used = 0;
       return route.fulfill({ status: 201, contentType: 'application/json', headers: { 'set-cookie': `note_gql_auth_token=${token}; Domain=.note.com; Path=/` }, body: '{}' });
     }
-    if (u.pathname === '/api/v2/current_user') return o.loggedOut || o.userGone ? route.fulfill({ status: 401, contentType: 'application/json', body: '{"error":{"code":"unauthorized"}}' }) : json(route, { data: { urlname: o.urlname, nickname: 'にせのアカウント', follower_count: o.followers } });
+    if (u.pathname === '/api/v2/current_user') return o.loggedOut || o.userGone ? route.fulfill({ status: 401, contentType: 'application/json', body: '{"error":{"code":"unauthorized"}}' }) : json(route, { data: { id: 1001, urlname: o.urlname, nickname: 'にせのアカウント', follower_count: o.followers } });
+    if (u.pathname === `/api/v2/creators/${o.urlname}`) return json(route, { data: { id: 1001, urlname: o.urlname, profileImageUrl: 'https://assets.st-note.com/production/uploads/images/1/profile_me.png' } }); // 本物の形（2026/12/24）
+    if (u.pathname === `/api/v2/creators/${o.urlname}/contents` && u.searchParams.get('kind') === 'magazine') { // 1.2.0 マガジン（本物は1ページに数誌）
+      const all = o.magazines || [], page = Number(u.searchParams.get('page') || 1), per = 6;
+      log.mags = (log.mags || 0) + 1;
+      return json(route, { data: { contents: all.slice((page - 1) * per, page * per), isLastPage: page * per >= all.length, totalCount: all.length } });
+    }
     if (u.pathname.startsWith('/api/v3/notices') || /note_comments$/.test(u.pathname)) return json(route, { data: [], next_page: null });
     if (u.pathname.startsWith('/api/')) return json(route, { data: { notices: [], comments: [], contents: [], isLastPage: true, is_last_page: true, last_page: true } });
     // ページを読み込むと新しいログインの印になる

@@ -31,8 +31,8 @@ function articleRows() {
 }
 
 /* ---------- 見出し画像（v0.6.0 ④）----------
- * 記録した本文（bodies）の eyecatch のURLを <img> で表示するだけ（画像は取り込まない・権限も足さない）。
- * 本文を記録していない記事は枠だけ。読み込めなかったときも枠だけにする。 */
+ * 毎日の記録の記事一覧で分かった画像（articles の eyecatch。1.1.0）か、記録した本文（bodies）の eyecatch のURLを <img> で表示するだけ（画像は取り込まない・権限も足さない）。
+ * どちらも無い記事は枠だけ。読み込めなかったときも枠だけにする。 */
 function eyecatchOf(r) {
   const u = (r && r.eyecatch) || (window.PenBodies && window.PenBodies.eyecatch ? window.PenBodies.eyecatch(r.key) : '');
   return /^https:\/\//.test(u || '') ? u : '';

@@ -28,6 +28,7 @@
     <button role="tab" data-tab="articles">記事</button>
     <button role="tab" data-tab="comments">コメント <span class="pill" id="unrepliedBadge" hidden></span></button>
     <button role="tab" data-tab="calendar">予定 <span class="pill" id="deadlineBadge" hidden></span></button>
+    <button role="tab" data-tab="follow" class="ext-only">つながり</button>
     <button role="tab" data-tab="crew">称号・着せ替え</button>
     <button role="tab" data-tab="data">設定</button>
   </nav>
@@ -53,6 +54,9 @@
     <div id="backupBanner" class="card banner web-only" hidden></div>
     <div id="soonBanner" class="card banner soon" hidden></div>
     <div id="startGuide" class="card banner start-guide" hidden></div>
+    <!-- 1.2.0：ひと目で見る（noteのダッシュボードの集計。拡張機能版だけ。quick-view.js） -->
+    <div id="quickBox" class="quick ext-only" hidden></div>
+
     <div class="totals-box" id="totalsBox">
       <div class="totals-head" id="totalsHead" hidden></div>
       <div class="kpis" id="kpis"></div>
@@ -225,8 +229,9 @@
 
     <div class="card">
       <div class="card-head"><h2>自分がコメントした記事 <span class="meta" id="myCommentsMeta"></span></h2></div>
-      <p class="hint">他の人の記事を開いたときにコメント欄から見つけたものと、通知（あなたのコメントへの返信・スキ）から見つけたものを記録しています。noteには自分のコメント一覧の機能がないため、拡張機能を入れる前のコメントは、その記事を開き直すか、返信・スキの通知が来たときに追加されます。</p>
+      <p class="hint">他の人の記事を開いたときにコメント欄から見つけたものと、通知（あなたのコメントへの返信・スキ）から見つけたものを記録しています。noteには自分のコメント一覧の機能がないため、拡張機能を入れる前のコメントは、その記事を開き直すか、返信・スキの通知が来たときに追加されます。<span class="ext-only">「つながり」のタブの「記録する」で「自分からのコメントも探す」に印をつけると、スキした記事から探して見つけた分も、ここに入ります。</span></p>
       <div id="myCommentsList"></div>
+      <p><button type="button" class="btn small" id="myCommentsMore" data-action="more-my-comments" hidden>もっと見る</button></p>
     </div>
   </section>
 
@@ -255,6 +260,205 @@
       <div class="card-head"><h2>セルフミッション <span class="meta" id="missionMeta"></span></h2><button type="button" class="btn small primary" data-m="new">＋ ミッションを作る</button></div>
       <p class="hint">自分で決める目標です。進み具合は、Penの記録から自動で計算します。連続投稿は「お休みの日」を決められます（お休みの日は投稿しなくても途切れません。今日まだ投稿していなくても途切れません）。</p>
       <ul id="missionList" class="m-list"></ul>
+    </div>
+  </section>
+
+  <!-- つながり（フォロー・フォロワー。試作・1.0.0 の後に入れる予定。拡張機能版だけ。follow-view.js） -->
+  <section id="tab-follow" class="tab ext-only" hidden>
+    <!-- まとめて記録する（links-record.js） -->
+    <div class="card" id="linksCard">
+      <div class="card-head"><h2>記録する</h2></div>
+      <ul class="links-pick">
+        <li><label class="check"><input type="checkbox" id="linksPick-follow"> フォロー・フォロワー</label><span class="meta" id="linksState-follow"></span></li>
+        <li><span class="links-with"><label class="check"><input type="checkbox" id="linksPick-received"> もらったスキ・コメント</label>
+          <select id="linksRange" aria-label="調べる記事"><option value="recent" selected>最近の50本</option><option value="all">すべての記事</option></select></span><span class="meta" id="linksState-received"></span></li>
+        <li><label class="check"><input type="checkbox" id="linksPick-likes"> 自分からのスキ</label><span class="meta" id="linksState-likes"></span></li>
+        <li><label class="check"><input type="checkbox" id="linksPick-comments"> 自分からのコメントも探す</label><span class="meta" id="linksState-comments"></span></li>
+      </ul>
+      <div class="controls">
+        <button type="button" class="btn primary" id="linksRun" data-action="links-run">今すぐ記録する</button>
+        <button type="button" class="btn small" id="linksStop" data-action="links-stop" hidden>やめる</button>
+        <button type="button" class="btn small" id="linksResume" data-action="links-resume" hidden>続きから</button>
+        <span class="meta" id="linksEst"></span>
+      </div>
+      <p class="hint">印をつけたものを、上から順に読みます。noteにログインした状態で開いている note.com のページで読み、このブラウザの中にだけ記録します（外には送りません。コメントの本文・自己紹介は記録しません）。2回目からは、スキ・コメントの数が変わった記事だけを読むので短くなります。「自分からのコメント」は記事を1本ずつ読んで探すので、はじめは時間がかかります（400本で約9分）。</p>
+    </div>
+    <div class="card" id="followHeadCard">
+      <div class="card-head"><h2>フォロー・フォロワー</h2></div>
+      <div class="kpis" id="followKpis"></div>
+      <p class="meta" id="followMeta"></p>
+    </div>
+    <div class="card" id="followMapCard">
+      <div class="card-head">
+        <h2>よく来てくれる人</h2>
+        <div class="controls">
+          <label>期間
+            <select id="followMapSpan">
+              <option value="30">30日</option>
+              <option value="90" selected>90日</option>
+              <option value="365">1年</option>
+              <option value="0">すべて</option>
+            </select>
+          </label>
+        </div>
+      </div>
+      <div class="fl-map-wrap" id="followMapWrap"><div id="followMap"></div><div class="nodata" id="followMapEmpty" hidden></div></div>
+      <p class="meta fl-legend"><span class="fl-dot mutual"></span>相互　<span class="fl-dot follower"></span>フォロワー（自分はフォローしていない）　<span class="fl-dot following"></span>フォロー中（相手はフォローしていない）　<span class="fl-dot none"></span>つながりなし</p>
+      <p class="hint">スキとコメントの回数の合計が多い人ほど、真ん中（自分）の近くに出ます。<span id="followMapNote"></span>アイコンを押すと、その人のnoteのページを開きます。</p>
+    </div>
+    <div class="card" id="followLogCard">
+      <div class="card-head">
+        <h2>できごと</h2>
+        <div class="controls">
+          <label>期間
+            <select id="followLogSpan">
+              <option value="7">7日</option>
+              <option value="28" selected>28日</option>
+              <option value="90">90日</option>
+              <option value="365">1年</option>
+              <option value="0">すべて</option>
+              <optgroup label="月を選ぶ" id="followLogMonths"></optgroup>
+            </select>
+          </label>
+        </div>
+      </div>
+      <div id="followDaily"></div>
+      <div class="controls rel-controls">
+        <div class="seg" role="group" aria-label="できごとの種類" id="followLogKind">
+          <button type="button" data-flog="all" aria-pressed="true">すべて</button>
+          <button type="button" data-flog="follow" aria-pressed="false">フォロワーの増減</button>
+          <button type="button" data-flog="first" aria-pressed="false">はじめてのスキ・コメント</button>
+          <button type="button" data-flog="mine" aria-pressed="false">自分のフォローの増減</button>
+        </div>
+        <input type="search" id="followLogSearch" placeholder="名前・IDで探す" aria-label="できごとを名前・IDで探す">
+      </div>
+      <p class="meta" id="followLogMeta"></p>
+      <div class="table-wrap">
+        <table class="grid rel-table" id="followLogTable">
+          <thead><tr><th class="l">名前</th><th>日付</th><th class="l">できごと</th><th>今のつながり</th><th>スキ</th><th>コメント</th></tr></thead>
+          <tbody id="followLog"></tbody>
+        </table>
+      </div>
+      <p><button type="button" class="btn small" id="followLogMore" hidden>もっと見る</button></p>
+      <p class="hint">フォローの増減は、フォロー・フォロワーの一覧を前の記録と比べて見つけます。note は過去のフォローの日付を出していないので、記録を始めた日より前は分かりません。記録の間があいたときは「2026/12/1〜12/8 の間」のように出します。「はじめてのスキ・コメント」は、調べた記事の中ではじめての日です。スキ・コメントには日時があるので、記録を始める前の分も出ます（「記録する」で調べる記事を「すべての記事」にすると正確になります）。</p>
+    </div>
+    <div class="card" id="followListCard">
+      <div class="card-head">
+        <h2>一覧</h2>
+        <div class="controls">
+          <div class="seg" role="group" aria-label="一覧の絞り込み" id="followListKind">
+            <button type="button" data-fkind="all" aria-pressed="true">すべて</button>
+            <button type="button" data-fkind="mutual" aria-pressed="false">相互</button>
+            <button type="button" data-fkind="follower" aria-pressed="false">フォロワーだけ</button>
+            <button type="button" data-fkind="following" aria-pressed="false">フォローだけ</button>
+            <button type="button" data-fkind="gone" aria-pressed="false">外れた人</button>
+          </div>
+          <input type="search" id="followSearch" placeholder="名前・IDで探す" aria-label="名前・IDで探す">
+          <label>並べ替え
+            <select id="followSort">
+              <option value="new">最近つながった順</option>
+              <option value="come">スキ・コメントの多い順</option>
+              <option value="quiet">スキ・コメントの少ない順</option>
+              <option value="fc">フォロワーの多い順</option>
+              <option value="name">名前の順</option>
+            </select>
+          </label>
+        </div>
+      </div>
+      <p class="meta" id="followListMeta"></p>
+      <ul class="fl-list" id="followList"></ul>
+      <p><button type="button" class="btn small" id="followMore" hidden>もっと見る</button></p>
+    </div>
+    <!-- 関係性の記録（スキ・コメントをくれた人。1.1.0 の予定。relation-view.js） -->
+    <div class="card" id="relCard">
+      <div class="card-head">
+        <h2>スキ・コメントのやりとり</h2>
+      </div>
+      <p class="meta" id="relMeta"></p>
+      <p class="meta" id="outMeta"></p>
+      <p class="hint">「もらった」は、自分の記事に誰がいつスキ・コメントをくれたかです。「自分から」は、自分がスキした記事（note の「スキした記事」。自分だけが見られるページ）を、書いた人ごとに数えたものです。いつスキしたかは note が出していないので、日付はありません。<b>自分からのコメントは見つかった分だけ</b>です（スキをしていない記事へのコメントや、ほかの人のコメントへの返信は、入らないことがあります）。</p>
+      <div class="controls rel-controls">
+        <input type="search" id="relSearch" placeholder="名前・IDで探す" aria-label="名前・IDで探す">
+        <label>つながり
+          <select id="relKind">
+            <option value="all" selected>すべて</option>
+            <option value="mutual">相互</option>
+            <option value="follower">フォロワー（自分はフォローしていない）</option>
+            <option value="following">フォロー中（相手はフォローしていない）</option>
+            <option value="none">つながりなし</option>
+          </select>
+        </label>
+        <label>ブロックした人
+          <select id="relBlocked">
+            <option value="hide" selected>含めない</option>
+            <option value="likes">スキだけ含める</option>
+            <option value="all">含める（「ブロック中」の印をつける）</option>
+          </select>
+        </label>
+        <label>並べ替え
+          <select id="relSort">
+            <option value="like" selected>もらったスキの多い順</option>
+            <option value="comment">もらったコメントの多い順</option>
+            <option value="last">最近来た順</option>
+            <option value="old">しばらく来ていない順</option>
+            <option value="outLike">自分からのスキの多い順</option>
+            <option value="outComment">自分からのコメントの多い順</option>
+            <option value="owe">もらったほうが多い順</option>
+            <option value="name">名前の順</option>
+          </select>
+        </label>
+      </div>
+      <p class="hint">「最後に来た日」は、最後にスキかコメントをくれた日です。「もらった」は調べた記事の分、「自分から」は全部の分なので、くらべるときは「記録する」で調べる記事を「すべての記事」にしてください。「ブロックした人」は、この表・よく来てくれる人・できごとと、Followverse に渡すファイルに、ブロックした人を含めるかどうかです。</p>
+      <p class="meta" id="relListMeta"></p>
+      <div class="table-wrap">
+        <table class="grid rel-table" id="relTable">
+          <thead>
+            <tr><th class="l" rowspan="2">名前</th><th rowspan="2">つながり</th><th colspan="3">もらった</th><th colspan="2">自分から</th></tr>
+            <tr><th>スキ</th><th>コメント</th><th>最後に来た日</th><th>スキ</th><th>コメント</th></tr>
+          </thead>
+          <tbody id="relBody"></tbody>
+        </table>
+      </div>
+      <div class="nodata" id="relEmpty">まだ記録がありません。</div>
+      <p><button type="button" class="btn small" id="relMore" hidden>もっと見る</button></p>
+    </div>
+    <div class="card" id="relBlockedCard">
+        <div class="card-head"><h2>ブロックした人（<span id="relBlockedCount">0人</span>）</h2></div>
+        <p class="hint">note にはブロックしたアカウントの一覧を見る画面がないので、Pen が分かった人だけを出します。分かり方は2つです。「コメント」＝自分の記事のコメントを読んだときにブロック中だった人。「調べた」＝下のボタンで1人ずつ調べて分かった人。新しいほうの結果を使うので、解除したあとに調べ直すと一覧から外れます。この一覧は、表の「ブロックした人」の選び方に関係なく、いつでもここに出ます（Followverse に渡すファイルには入りません）。</p>
+        <div class="controls rel-block-controls">
+          <button type="button" class="btn small" id="blockRun" data-action="block-run">ブロックした人を調べる</button>
+          <label class="check"><input type="checkbox" id="blockAll"> 全員を調べ直す</label>
+          <button type="button" class="btn small" id="blockStop" data-action="block-stop" hidden>やめる</button>
+          <button type="button" class="btn small" id="blockResume" data-action="block-resume" hidden>続きから</button>
+        </div>
+        <p class="hint">調べるのは、前にフォロー・フォロワーだった人と、スキ・コメントをくれた人です（今のフォロー・フォロワーは、ブロックするとフォローが外れるので調べません）。noteにログインした状態で開いている note.com のページで、1人ずつ公開プロフィールを読み、「ブロックしているか」だけを記録します（自己紹介などは記録しません。外には送りません）。1人に約1.2秒かかります（300人で約6分）。2回目からは、まだ調べていない人と、前に調べてから30日たった人だけを調べます。</p>
+        <p class="meta" id="blockMeta"></p>
+        <div class="table-wrap">
+          <table class="grid rel-table" id="relBlockedTable">
+            <thead><tr><th class="l">名前</th><th>分かり方</th><th>スキ</th><th>最後のスキ</th><th>コメント</th><th>最後のコメント</th><th>確かめた日</th></tr></thead>
+            <tbody id="relBlockedBody"></tbody>
+          </table>
+        </div>
+        <div class="nodata" id="relBlockedEmpty">まだ見つかっていません。</div>
+        <p><button type="button" class="btn small" id="relBlockedMore" hidden>もっと見る</button></p>
+    </div>
+    <div class="card" id="relExportCard">
+        <div class="card-head"><h2>Followverse に渡すファイル</h2></div>
+        <p class="hint">人ごとの数と、もとになったできごと（スキ・コメント・フォローの増減の日時と記事のキー）を Followverse に渡します。「Followverse で開く」は、Followverse のページを開いて、このブラウザの中で直接渡します（サーバーには送りません。押してから2分のあいだに1回だけ渡せます）。「⬇ ダウンロード」は同じ中身を JSON のファイルにします。期間と「ブロックした人」の扱いは、ここと「スキ・コメントのやりとり」で選んだとおりです。</p>
+        <p class="hint">「自分からのスキ・コメントも含める」に印をつけると、人ごとに、自分がスキ・コメントした回数を足します（自分からだけの人も入ります。どの記事かは入れません）。自分がスキした記事の一覧は、note では自分だけが見られる情報です。日時が分からないので、期間に関係なく全部の分です。</p>
+        <div class="controls">
+          <label>期間
+            <select id="relSpan">
+              <option value="30">30日</option>
+              <option value="90">90日</option>
+              <option value="365">1年</option>
+              <option value="0" selected>すべて</option>
+            </select>
+          </label>
+          <label class="check"><input type="checkbox" id="relExportOut"> 自分からのスキ・コメントも含める</label>
+          <button type="button" class="btn primary small" data-action="rel-handoff">Followverse で開く ↗</button>
+          <button type="button" class="btn small" data-action="rel-download">⬇ ダウンロード</button>
+        </div>
     </div>
   </section>
 
@@ -411,6 +615,8 @@
         <label class="check"><input type="checkbox" data-setting="finalizePrev"> 前の日の記録を確定する（記録した日の数字を、noteの「その日の終わり」の数字に直します。前の日の統計も読みます）</label>
         <label class="check"><input type="checkbox" data-setting="checkComments"> 未返信コメントを確認する（6時間ごと）</label>
         <label class="check"><input type="checkbox" data-setting="recordMyComments"> 自分が書いたコメントを記録する</label>
+        <label class="check"><input type="checkbox" data-setting="quickRecord"> ひと目の画面のために、noteのダッシュボードの集計（日・週・月・どこから読まれたか・直近に公開した20本）を読む（3時間ごとに4回）。マガジンのフォロワー数も読む（1日1回）</label>
+        <label class="check"><input type="checkbox" data-setting="followRecord"> 自分のフォロー・フォロワーの一覧を記録する（1日1回。12人ごとに1回読みます。フォロワー1,000人で約1分半）</label>
         <label class="check"><input type="checkbox" data-setting="perkCheck"> 称号・着せ替えのために、@jeanjeanjean のフォロー・スキ・コメントを確認する（週に1回）</label>
       </div>
     </div>

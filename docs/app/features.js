@@ -17,6 +17,7 @@ const PenFeatures = (() => {
   };
   /** sel：隠すところ。tab：タブごと隠す。own：その機能の設定を使う */
   const LIST = [
+    { group: '概要', key: 'quick', label: 'ひと目で見る（数字のカード・日週月のグラフ・直近に公開した20本・マガジン。拡張機能版だけ）', sel: ['#quickBox'], ext: true },
     { group: '概要', key: 'period', label: '期間の動き（期間の比較・日ごとの動き・累計のグラフ）', sel: ['#periodCard'] },
     { group: '概要', key: 'rates', label: '率（開封率・スキ率・コメント率）', own: true },
     { group: '概要', key: 'growth', label: '伸びた記事', sel: ['#growthCard'] },
@@ -29,6 +30,7 @@ const PenFeatures = (() => {
     { group: 'タブ', key: 'comments', label: 'コメント', tab: 'comments' },
     { group: 'タブ', key: 'calendar', label: 'カレンダー（予定のタブの中。近い締切の表示も）', sel: ['#soonBanner', '#calSoon', '#calCard'] },
     { group: 'タブ', key: 'missions', label: 'セルフミッション（予定のタブの中）', sel: ['#missionCard'] },
+    { group: 'タブ', key: 'follow', label: 'つながり（フォロー・フォロワー。記録は「noteから記録する」で止めます）', tab: 'follow', ext: true },
     { group: 'タブ', key: 'crew', label: '称号・着せ替え（名前の前の称号・二つ名は残ります）', tab: 'crew' },
   ];
   const isOn = (f) => (f.own ? own[f.key].get() : get(f.key, true));
@@ -63,7 +65,8 @@ const PenFeatures = (() => {
     const box = document.getElementById('featureList');
     if (!box) return;
     const groups = [...new Set(LIST.map((f) => f.group))];
-    box.innerHTML = groups.map((g) => `<fieldset><legend>${esc(g)}</legend>${LIST.filter((f) => f.group === g).map((f) => `<label class="check"><input type="checkbox" data-feature="${f.key}" ${isOn(f) ? 'checked' : ''}> ${esc(f.label)}</label>`).join('')}</fieldset>`).join('');
+    const list = LIST.filter((f) => !(f.ext && self.PEN_ENV === 'web'));
+    box.innerHTML = groups.map((g) => `<fieldset><legend>${esc(g)}</legend>${list.filter((f) => f.group === g).map((f) => `<label class="check"><input type="checkbox" data-feature="${f.key}" ${isOn(f) ? 'checked' : ''}> ${esc(f.label)}</label>`).join('')}</fieldset>`).join('');
   }
 
   document.addEventListener('change', async (e) => {
