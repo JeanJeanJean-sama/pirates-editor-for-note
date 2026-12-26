@@ -147,6 +147,12 @@ export async function installFakeNote(ctx, model, opts = {}) {
       if (!/dashboardNoteReferrersChart/.test(body.query)) delete d.ref;
       return json(route, { data: d });
     }
+    if (/PenQuickPrev/.test(body.query || '')) { // 1.2.1：前の期間の合計（dashboardSummary を3つ）
+      log.prev = (log.prev || 0) + 1;
+      if (o.prevFail) return json(route, { errors: [{ message: 'boom' }] });
+      const sumOf = (d, e) => { const t = { impressionCount: 0, pageViewCount: 0, likeCount: 0, commentCount: 0 }; for (const a of model.arts) { const r = model.sumRange(a.key, String(d).slice(0, 10), String(e).slice(0, 10)); t.impressionCount += r.imp; t.pageViewCount += r.pv; t.likeCount += r.like; t.commentCount += r.comment; } return { metrics: t }; };
+      return json(route, { data: { day: sumOf(v.d1, v.e1), week: sumOf(v.d2, v.e2), month: sumOf(v.d3, v.e3) } });
+    }
     if (!/dashboardNoteListConnection/.test(body.query || '')) return json(route, { data: {} });
     let edges = stale ? [] : answer(model, v, o);
     const off = Number(v.after || 0), first = v.first || 100;

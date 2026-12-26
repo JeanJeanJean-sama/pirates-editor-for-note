@@ -39,7 +39,7 @@ const PenStore = (() => {
       lastCommentCheckAt, lastNoticeScanAt, lastNoticeSeenAt, pageChecks, forceRun, commentCheckIncomplete, noticeScanVersion,
       bodyKeys, bodyQueue, perk, perkForce, accountSeen, threadReplies, followForce, relForce, blockForce, outForce,
       lastQuickNoticeAt, quickNoticeSeenAt, lastCommentLookAt, finalWait,
-      quick: quick ? { at: quick.at, today: quick.today, urlname: quick.urlname } : null, quickForce,
+      quick: quick ? { at: quick.at, today: quick.today, urlname: quick.urlname, hasPrev: !!quick.prev } : null, quickForce,
       magazinesDate: magazines ? magazines.date : '', magazinesAccount: magazines ? String(magazines.urlname || '').toLowerCase() : '',
       recordUrlname: recordAcc ? recordAcc.urlname : '',
     };

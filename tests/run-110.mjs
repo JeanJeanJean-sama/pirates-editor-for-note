@@ -226,6 +226,13 @@ function unitTests() {
   ok(!/コメントの本文|自己紹介|profile|"body"/.test(txt), 'コメントの本文・自己紹介・記事の本文は入れない');
   const j30 = C.exportJson({ me: { urlname: 'me' }, relArticles, relPeople, items: [], today: TODAY, from: addDays(TODAY, -29), to: TODAY });
   ok(j30.events.length === 3 && j30.range.from === addDays(TODAY, -29) && !j30.people.some((x) => x.urlname === 'user2'), `期間（30日）で、できごと・人を絞る（${j30.events.length}件）`);
+  // 1.2.0：me に表示名とアイコン（v は 1 のまま・項目を足すだけ）
+  const ICON = 'https://assets.st-note.com/production/uploads/images/1/profile_me.png';
+  const jm = C.exportJson({ me: { urlname: 'Me', id: 42, name: '自分の名前' }, myIcon: { urlname: 'me', img: ICON, at: 'x' }, relArticles, relPeople, items: [], today: TODAY });
+  ok(jm.v === 1 && JSON.stringify(jm.me) === JSON.stringify({ id: 42, urlname: 'Me', name: '自分の名前', icon: ICON }), `me は { id, urlname, name, icon }（${JSON.stringify(jm.me)}）`);
+  ok(!('icon' in C.meOf({ urlname: 'me', name: 'a' }, { urlname: 'other', img: ICON })), 'アイコンが別のアカウントのものなら入れない');
+  ok(!('icon' in C.meOf({ urlname: 'me' }, { urlname: 'me', img: 'https://evil.example/a.png' })) && !('icon' in C.meOf({ urlname: 'me' }, { urlname: 'me', img: 'http://assets.st-note.com/a.png' })), 'アイコンが https://assets.st-note.com/ でなければ入れない');
+  ok(JSON.stringify(C.meOf({ urlname: 'me' }, null)) === '{"urlname":"me"}' && !('name' in C.meOf({ urlname: 'me', name: '  ' }, null)), '名前・アイコンが無ければ項目ごと省く');
 }
 
 /* ==================== Followverse へ渡す（計算） ==================== */
@@ -690,6 +697,7 @@ async function extTests() {
   const j = JSON.parse(readFileSync(await dl.path(), 'utf8'));
   ok(j.kind === 'followverse-relations' && j.v === 1 && j.me.urlname === 'fake' && j.articles.length === 8 && j.range.complete, 'ファイルの中身（種類・自分・記事・最後まで読めた）');
   ok(j.me.id === 1001, `自分の数字の番号（me.id ${j.me.id}）`);
+  ok(j.me.name === 'にせのアカウント' && j.me.icon === 'https://assets.st-note.com/production/uploads/images/1/profile_me.png', `自分の名前とアイコン（1.2.0。${j.me.name}・${j.me.icon}）`);
   ok(j.people.length === nPeople && j.people.every((p) => /^[A-Za-z0-9_]+$/.test(p.urlname) && (!p.icon || p.icon.startsWith('https://assets.st-note.com/'))), '人（note ID・アイコンの形）');
   ok(j.blocked === 'hide' && j.events.filter((e) => e.t === 'like').length === Object.values(arts).reduce((a, x) => a + x.likers.filter((l) => l.id !== 'user5').length, 0) && !j.events.some((e) => e.who === 'user5'), 'できごと（スキ）の数（ブロックした人の分は入れない）');
   ok(j.events.every((e) => !e.key || /^n[0-9a-z]+$/.test(e.key)) && !/コメントの本文|自己紹介|"profile"/.test(JSON.stringify(j)), '本文・自己紹介は入れない');
@@ -718,7 +726,7 @@ async function extTests() {
   ok(pend && /^[0-9a-f]{32}$/.test(pend.token) && (fv.url() === fvUrl || fv.url().startsWith('chrome-error://')), `Followverse のページが開く（${fv.url().slice(0, 50)}…）`);
   await fv.goto(fvUrl);
   const got = await fv.evaluate(() => window.first);
-  ok(got && got.ok && got.data && got.data.kind === 'followverse-relations' && got.data.me.urlname === 'fake' && got.data.people.length === nPeople && got.data.blocked === 'hide', `中身を受け取れる（${got && got.ok ? got.data.people.length + '人' : JSON.stringify(got)}）`);
+  ok(got && got.ok && got.data && got.data.kind === 'followverse-relations' && got.data.me.urlname === 'fake' && got.data.me.name === 'にせのアカウント' && /^https:\/\/assets\.st-note\.com\//.test(got.data.me.icon || '') && got.data.people.length === nPeople && got.data.blocked === 'hide', `中身を受け取れる（${got && got.ok ? got.data.people.length + '人' : JSON.stringify(got)}）`);
   ok(JSON.stringify(got.data.events) === JSON.stringify(j.events.filter(() => true)) || got.data.events.length === j.events.length, '⬇ ダウンロードと同じ中身（期間すべて・出さない）');
   const again = await fv.evaluate(() => window.ask(window.handoff.ext, window.handoff.token));
   ok(again && !again.ok && again.error === 'none', `同じ合言葉で2回目は渡さない（${again && again.error}）`);

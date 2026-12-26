@@ -52,26 +52,45 @@ async function unitTests() {
   const yr = C.refSeries({ points: [{ s: '2025-12-30', e: '2025-12-31' }, { s: '2026-01-01', e: '2026-01-02' }], ref: { labels: ['12/30', '12/31', '1/1', '1/2'], series: [{ name: 'note.com', data: [1, 2, 3, 4] }] } }, 'week');
   ok(yr['note内'][0] === 3 && yr['note内'][1] === 7, '年をまたいでも日付を合わせる');
 
-  console.log('■ いまの数字・直近20本');
-  const k = C.kpis(day, snaps);
-  ok(k.pv.last7 === day.pv.slice(-7).reduce((a, b) => a + b, 0) && k.pv.prev7 === day.pv.slice(-14, -7).reduce((a, b) => a + b, 0), '直近7日と前の7日');
-  ok(k.followerNow === 200 && k.follower.last7 === 7, `フォロワー：今の数と直近7日の増え方（${k.followerNow}・${k.follower.last7}）`);
-  ok(C.kpis(day, []).follower.last7 === null && C.kpis(day, []).followerNow === null, '記録が無ければフォロワーは –');
+  console.log('■ いまの数字（1.2.1：選んでいる期間と連動）・直近20本');
+  const sumIn = (r, k) => { let t = 0; for (const a of model.arts) t += model.sumRange(a.key, r.s, r.e)[k]; return t; };
+  ok(['day', 'week', 'month'].every((kd) => JSON.stringify(C.rangeOf(kd, TODAY)) === JSON.stringify(QC.rangeOf(kd, TODAY))), '期間の決め方は集める側と画面の側で同じ');
+  const rd = C.rangeOf('day', TODAY), rw = C.rangeOf('week', TODAY), rm = C.rangeOf('month', TODAY);
+  ok(rd.s === addDays(TODAY, -27) && rw.s === addDays(TODAY, -89) && rm.s.endsWith('-01') && rm.s > addDays(TODAY, -365) && rm.e === TODAY, `期間（日 ${rd.s}〜・週 ${rw.s}〜・月 ${rm.s}〜）`);
+  const pd = C.prevOf(rd);
+  ok(pd.e === addDays(rd.s, -1) && pd.s === addDays(rd.s, -28), '前の同じ長さ（28日）');
+  const prev = {}; for (const [kd, r] of [['day', rd], ['week', rw], ['month', rm]]) { const p = C.prevOf(r); prev[kd] = { ...p, imp: sumIn(p, 'imp'), pv: sumIn(p, 'pv'), like: sumIn(p, 'like'), comment: sumIn(p, 'comment') }; }
+  const q0 = { today: TODAY, day, week, month, prev };
+  const kd = C.kpis(q0, 'day', snaps, TODAY);
+  ok(kd.pv.cur === day.pv.reduce((a, b) => a + b, 0) && kd.pv.prev === prev.day.pv && kd.label.cur === '直近28日' && kd.label.prev === '前の28日', `日ごと：28日の合計と前の28日（${kd.pv.cur}・${kd.pv.prev}）`);
+  const kw = C.kpis(q0, 'week', snaps, TODAY), km = C.kpis(q0, 'month', snaps, TODAY);
+  ok(kw.pv.cur === week.pv.reduce((a, b) => a + b, 0) && kw.pv.prev === prev.week.pv && kw.label.cur === '直近13週', `週ごと：13週の合計と前の13週（${kw.pv.cur}・${kw.pv.prev}）`);
+  ok(km.pv.cur === sm.pv.reduce((a, b) => a + b, 0) && km.pv.prev === prev.month.pv && km.range.s === rm.s && /直近12か月/.test(km.label.cur), `月ごと：12か月の合計と前の同じ期間（${km.pv.cur}・${km.pv.prev}）`);
+  ok(kd.followerNow === 200 && kd.follower.cur === 28 && kd.follower.prev === null, `フォロワー：今の数と28日の増え方・前の28日の始まりの前の記録が無ければ –（${kd.follower.cur}・${kd.follower.prev}）`);
+  ok(C.kpis({ ...q0, prev: { day: { ...prev.day, s: '2000-01-01' } } }, 'day', snaps, TODAY).pv.prev === null && C.kpis({ ...q0, prev: undefined }, 'day', snaps, TODAY).pv.prev === null, '前の期間の合計が無い・期間が違えば –（null）');
+  const kShort = C.kpis(q0, 'day', snaps.filter((x) => x.date >= addDays(TODAY, -5)), TODAY);
+  ok(kShort.follower.cur === 5 && kShort.follower.since === addDays(TODAY, -5) && kShort.follower.prev === null, `使い始めて日が浅いときは、期間の中のいちばん古い記録から（+${kShort.follower.cur}・${kShort.follower.since} から）`);
+  ok(C.kpis(q0, 'day', [], TODAY).follower.cur === null && C.kpis(q0, 'day', [], TODAY).followerNow === null, '記録が無ければフォロワーは –');
   const t = C.notesTable([{ imp: 100, pv: 10 }, { imp: 200, pv: 10 }, { imp: 0, pv: 0 }, { imp: 50, pv: 10 }]);
   ok(t.maxImp === 200 && Math.abs(t.maxCtr - 0.2) < 1e-9 && Math.abs(t.medianCtr - 0.1) < 1e-9 && t.rows[2].ctr === null, '直近20本：満杯の値・クリック率の中央値（インプレッション0は数えない）');
   ok(C.ownedBy({ urlname: 'Fake' }, 'fake') && !C.ownedBy({ urlname: 'other' }, 'fake') && !C.ownedBy(null, 'fake'), 'アカウントが違う記録は使わない');
 
   console.log('■ 読み方（collect）：問い合わせの数・流入元を断られたとき');
   const calls = [];
-  const gql = async (q, v) => { calls.push({ q, v }); if (/dashboardMetricChart/.test(q)) { const d = summaryAnswer(model, v, { today: TODAY }); return d; } return { c: { edges: [] } }; };
+  const gql = async (q, v) => { calls.push({ q, v }); if (/dashboardMetricChart/.test(q)) { const d = summaryAnswer(model, v, { today: TODAY }); return d; } if (/PenQuickPrev/.test(q)) return { day: { metrics: { pageViewCount: 7 } }, week: { metrics: {} }, month: { metrics: {} } }; return { c: { edges: [] } }; };
   const got = await QC.collect({ gql, today: TODAY });
-  ok(calls.length === 4 && calls.filter((c) => /dashboardMetricChart/.test(c.q)).length === 3 && calls[3].v.first === 20, `問い合わせは4回（集計3回・直近20本1回。${calls.length}回）`);
+  ok(calls.length === 5 && calls.filter((c) => /dashboardMetricChart/.test(c.q)).length === 3 && calls.filter((c) => c.v.first === 20).length === 1 && calls.filter((c) => /PenQuickPrev/.test(c.q)).length === 1, `問い合わせは5回（集計3回・直近20本1回・前の期間の合計1回。${calls.length}回）`);
+  const cp = calls.find((c) => /PenQuickPrev/.test(c.q));
+  ok(cp.v.d1 === `${C.prevOf(C.rangeOf('day', TODAY)).s}T00:00:00.000Z` && cp.v.e3 === `${C.prevOf(C.rangeOf('month', TODAY)).e}T00:00:00.000Z`, '前の期間の聞き方（3つの期間の前の同じ長さ）');
   ok(got.day.points.length === 28 && got.notes.length === 0 && got.today === TODAY && !got.noRef, '形');
+  ok(got.prev.day.pv === 7 && got.prev.day.s === C.prevOf(C.rangeOf('day', TODAY)).s && got.prev.week.pv === 0, '前の期間の合計を記録する');
+  const gotF = await QC.collect({ gql: async (q, v) => { if (/PenQuickPrev/.test(q)) throw new Error('boom'); return gql(q, v); }, today: TODAY });
+  ok(gotF.day.points.length === 28 && JSON.stringify(gotF.prev) === '{}' && /boom/.test(gotF.prevError), '前の期間が読めなくても、ほかの数字は記録する');
   ok(!JSON.stringify(got).includes('legend'), '流入元の合計（legend）は記録しない（点だけ）');
   const calls2 = [];
   const gqlNoRef = async (q, v) => { calls2.push(q); if (/dashboardNoteReferrersChart/.test(q)) throw new Error('GraphQL エラー: HTTP 200 Cannot query field "dashboardNoteReferrersChart"'); if (/dashboardMetricChart/.test(q)) { const d = summaryAnswer(model, v, { today: TODAY }); delete d.ref; return d; } return { c: { edges: [] } }; };
   const got2 = await QC.collect({ gql: gqlNoRef, today: TODAY });
-  ok(got2.noRef && got2.day.ref === null && got2.month.points.length > 0 && calls2.length === 5, `流入元を断られたら外して聞き直す（以後は聞かない。${calls2.length}回）`);
+  ok(got2.noRef && got2.day.ref === null && got2.month.points.length > 0 && calls2.length === 6, `流入元を断られたら外して聞き直す（以後は聞かない。${calls2.length}回）`);
 }
 
 /* ==================== 拡張機能（にせの note） ==================== */
@@ -142,16 +161,23 @@ async function extTests() {
       ticks: document.querySelectorAll('#quickBox .q-card:first-child .q-tick').length,
     }));
     ok(info.cards === 8 && info.svgs === 8, `2列のグラフのカード8枚（${info.cards}）`);
-    ok(info.kpis.length === 4 && /150人/.test(info.kpis[0]) && /直近7日 \+7/.test(info.kpis[0]) && /前の7日/.test(info.kpis[1]), `いまの数字（${info.kpis[0].slice(0, 30)}）`);
+    ok(info.kpis.length === 4 && /150人/.test(info.kpis[0]) && /直近28日 \+20（記録を始めた \d+\/\d+ から）/.test(info.kpis[0]) && /ページビュー（直近28日）/.test(info.kpis[1]) && /前の28日 [0-9,]+/.test(info.kpis[1]), `いまの数字は選んでいる期間（${info.kpis[0].slice(0, 40)}／${info.kpis[1].slice(0, 40)}）`);
+    const qk = await kv(dash, 'quick');
+    const pvShown = Number((/（直近28日）([0-9,]+)/.exec(info.kpis[1]) || [])[1].replace(/,/g, ''));
+    ok(pvShown === qk.day.pv.reduce((a, b) => a + b, 0) && new RegExp(`前の28日 ${qk.prev.day.pv.toLocaleString('en-US')}`).test(info.kpis[1]), `ページビュー：28日の合計と前の28日の合計（${pvShown}・${qk.prev.day.pv}）`);
     ok(info.rows === 20 && info.mags === 10 && /みんなのマガジン/.test(info.firstMag) && /参加しているマガジン（@someone）/.test(info.magText), '直近20本の表・マガジンの表（フォロワーの多い順・参加しているマガジンの印）');
     ok(/マガジン0 <b>x<\/b>/.test(info.magText), 'マガジンの名前の記号はそのまま文字で出す（HTMLにならない）');
     ok(info.before && info.pressed === 'day', '概要の上（累計の前）・初めは日ごと');
     await dash.click('[data-qperiod="week"]'); await sleep(300);
     const wk = await dash.evaluate(() => ({ badge: document.querySelector('#quickBox .q-badge').textContent, n: document.querySelector('#quickBox .q-card svg').querySelectorAll('.q-hit').length, sub: document.querySelector('.q-sub').textContent }));
     ok(wk.badge === '週ごと' && wk.n === 13 && /13週/.test(wk.sub), `週ごとに切り替え（${wk.n}区切り）`);
+    const wkK = await dash.evaluate(() => [...document.querySelectorAll('#quickBox .q-kpi')].map((x) => x.textContent));
+    ok(/ページビュー（直近13週）/.test(wkK[1]) && /前の13週/.test(wkK[1]) && /直近13週/.test(wkK[0]), 'いまの数字も週ごとに変わる');
     await dash.click('[data-qperiod="month"]'); await sleep(800);
     const mo = await dash.evaluate(() => ({ n: document.querySelector('#quickBox .q-card svg').querySelectorAll('.q-hit').length, set: null }));
     ok(mo.n === 12, `月ごと（${mo.n}か月）`);
+    const moK = await dash.evaluate(() => [...document.querySelectorAll('#quickBox .q-kpi')].map((x) => x.textContent));
+    ok(/ページビュー（直近12か月（\d+月〜））/.test(moK[1]) && /前の同じ期間/.test(moK[1]), `いまの数字も月ごとに変わる（${moK[1].slice(0, 40)}）`);
     const st = await kv(dash, 'settings');
     ok(st.quickPeriod === 'month', '選んだ期間を覚える');
     await dash.reload(); await dash.waitForSelector('#quickBox:not([hidden])'); await sleep(500);
