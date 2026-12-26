@@ -202,6 +202,9 @@ const PenRelationView = (() => {
     return O.addToExport(j, { likes: R.outLikes, comments: R.outComments, myComments: S.myComments, outPeople: R.outPeople, followPeople: R.followPeople, fm: C.followMap(R.follow, R.followPeople, R.followLog), hidden: bmode() === 'hide' ? bs : null, blocked: bmode() === 'all' ? bs : null, me: R.outLikes.urlname });
   }
 
+  /** お知らせに添える、フォロー・フォロワーの人数（2026/12/26） */
+  const followsNote = (j) => (j.follows ? `・フォロー・フォロワー ${fmt(j.follows.people.length)}人` : '');
+
   /** Followverse で開く：中身と1回きりの合言葉を Pen の中に置き、Followverse のページを開く（relation-handoff.js） */
   async function handoff() {
     const j = buildExport();
@@ -209,7 +212,7 @@ const PenRelationView = (() => {
     const r = await chrome.runtime.sendMessage({ type: 'FV_OFFER', payload: { data: j } });
     if (!r || !r.ok) return penToast(`Followverse に渡す用意ができませんでした: ${r && r.error}`);
     await chrome.tabs.create({ url: r.url });
-    penToast(`Followverse を開きました。開いたページが2分以内に受け取ります（${fmt(j.people.length)}人・できごと ${fmt(j.events.length)}件）。受け取れなかったときは、もう一度押してください。`);
+    penToast(`Followverse を開きました。開いたページが2分以内に受け取ります（${fmt(j.people.length)}人・できごと ${fmt(j.events.length)}件${followsNote(j)}）。受け取れなかったときは、もう一度押してください。`);
   }
 
   function download() {
@@ -218,7 +221,7 @@ const PenRelationView = (() => {
     if (!j) return;
     const name = `pen-relations-${today}.json`;
     downloadBlob(name, new Blob([JSON.stringify(j, null, 1)], { type: 'application/json' }));
-    penToast(`⬇ 「${name}」をダウンロードしました（${fmt(j.people.length)}人・できごと ${fmt(j.events.length)}件）。パソコンの「ダウンロード」フォルダに保存されています。`);
+    penToast(`⬇ 「${name}」をダウンロードしました（${fmt(j.people.length)}人・できごと ${fmt(j.events.length)}件${followsNote(j)}）。パソコンの「ダウンロード」フォルダに保存されています。`);
   }
 
   ACTIONS['rel-download'] = download;

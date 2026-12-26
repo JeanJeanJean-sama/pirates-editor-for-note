@@ -335,9 +335,36 @@ var PenRelationCalc = (() => {
   }
 
   /**
+   * ファイルの follows（2026/12/26 に足した。v は 1 のまま）：今のフォロー・フォロワーの全員（スキ・コメントが0回の人も）
+   * 戻り値：{ date（一覧を記録した日）, complete（フォロー・フォロワーの両方を最後まで読めたか）, people:[{ id?, urlname, name, icon?, following, follower, blocked? }] }
+   * つながりの記録が無い・別のアカウントの記録のときは null（follows ごと省く）
+   * ブロックした人は people と同じ扱い：hide は入れない、likes・all は入れて blocked: true（フォローの増減の events と同じ）
+   */
+  function followsOf(follow, followPeople, { mode = 'hide', bs = new Set(), me = '' } = {}) {
+    if (!follow || !follow.date) return null;
+    if (me && follow.urlname && pid(follow.urlname) !== pid(me)) return null;
+    const ers = new Set(follow.followers || []), ings = new Set(follow.followings || []);
+    const people = [], seen = new Set();
+    for (const fid of [...(follow.followings || []), ...(follow.followers || [])]) {
+      const p = (followPeople || {})[fid];
+      if (seen.has(fid) || !p || !p.urlname) continue;
+      seen.add(fid);
+      const blocked = bs.has(pid(p.urlname));
+      if (blocked && mode === 'hide') continue;
+      const img = typeof p.img === 'string' && ICON_OK.test(p.img) ? p.img : '';
+      people.push({
+        ...(/^\d+$/.test(String(fid)) ? { id: Number(fid) } : {}), urlname: p.urlname, name: p.nickname || p.urlname, ...(img ? { icon: img } : {}),
+        following: ings.has(fid), follower: ers.has(fid), ...(blocked ? { blocked: true } : {}),
+      });
+    }
+    return { date: follow.date, complete: !!(follow.complete && follow.complete.followers && follow.complete.followings), people };
+  }
+
+  /**
    * Followverse に渡すファイル（kind: followverse-relations, v: 1）
    * o：{ me:{ urlname, id, name }, myIcon（kv myIcon：{ urlname, img, at }）, relArticles, relPeople, items（毎日の記録の記事）, follow, followPeople, followLog, from, to, today, exportedAt }
    * me：{ id, urlname, name, icon }（1.2.0 で name・icon を足した。v は 1 のまま）。icon は myIcon が同じアカウントで https://assets.st-note.com/ のときだけ、無ければ項目ごと省く
+   * follows：フォロー・フォロワーの全員（2026/12/26 に足した。followsOf）。つながりの記録が無ければ項目ごと省く
    * コメントの本文・自己紹介・記事の本文は入れない
    */
   function exportJson(o) {
@@ -378,6 +405,7 @@ var PenRelationCalc = (() => {
       };
     });
     const dates = articles.map((a) => day(a.publishAt)).filter(Boolean).sort();
+    const follows = followsOf(o.follow, o.followPeople, { mode, bs, me: (o.me && o.me.urlname) || '' });
     return {
       app: "Pirates' Editor for note", kind: 'followverse-relations', v: 1,
       exportedAt: o.exportedAt || new Date().toISOString(),
@@ -385,9 +413,10 @@ var PenRelationCalc = (() => {
       range: { from: from || dates[0] || '', to: to || '', articles: articles.length, complete: articles.every((a) => a.complete) },
       blocked: mode, // ブロックした人の扱い（hide：入れていない・likes：スキだけ・all：入れて blocked: true の印）
       articles, people, events,
+      ...(follows ? { follows } : {}), // フォロー・フォロワーの全員（2026/12/26。つながりの記録が無ければ省く）
     };
   }
 
-  return { RECENT, V, BLOCKED_MODES, BLOCK_DAYS, BLOCK_SEC, blockedMode, ICON_OK, pid, day, publicItems, plan, person, mergeArticle, commentBlock, blockedSet, summarize, blockedList, blockTargets, blockEntry, blockMinutes, followMap, withRel, syncNames, timeline, followBins, rings, meOf, exportJson };
+  return { RECENT, V, BLOCKED_MODES, BLOCK_DAYS, BLOCK_SEC, blockedMode, ICON_OK, pid, day, publicItems, plan, person, mergeArticle, commentBlock, blockedSet, summarize, blockedList, blockTargets, blockEntry, blockMinutes, followMap, withRel, syncNames, timeline, followBins, rings, meOf, followsOf, exportJson };
 })();
 if (typeof module !== 'undefined') module.exports = PenRelationCalc;
