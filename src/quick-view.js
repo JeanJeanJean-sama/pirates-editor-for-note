@@ -103,17 +103,22 @@ const PenQuickView = (() => {
   const noData = (text) => `<div class="q-nodata">${esc(text)}</div>`;
 
   /* ---------- 描く ---------- */
-  function kpiHtml() {
+  /** いまの数字（1.2.1：選んでいる期間＝日ごと28日・週ごと13週・月ごと12か月と、その前の同じ長さ） */
+  function kpiHtml(kind) {
     const q = Q.quick;
-    const k = C.kpis(q && q.day, S.snapshots || []);
+    const k = C.kpis(q, kind, S.snapshots || [], todayJst());
+    const L = k.label || { cur: '–', prev: '前の期間' };
     const delta = (x) => (x == null ? '–' : x > 0 ? `+${fmt(x)}` : x < 0 ? `−${fmt(-x)}` : '±0');
     const cls = (a, b) => (a == null || b == null ? '' : a > b ? 'up' : a < b ? 'down' : '');
     const tile = (label, big, sub) => `<div class="q-kpi"><div class="label">${label}</div><div class="value">${big}</div><div class="delta">${sub}</div></div>`;
-    const m = (key, label) => { const v = k[key]; return v ? tile(label, fmt(v.last7), v.prev7 == null ? '前の7日 –' : `前の7日 ${fmt(v.prev7)}　<b class="${cls(v.last7, v.prev7)}">差 ${delta(v.last7 - v.prev7)}</b>`) : tile(label, '–', ''); };
+    const m = (key, label) => { const v = k[key]; return v ? tile(`${label}（${esc(L.cur)}）`, fmt(v.cur), v.prev == null ? `${esc(L.prev)} –` : `${esc(L.prev)} ${fmt(v.prev)}　<b class="${cls(v.cur, v.prev)}">差 ${delta(v.cur - v.prev)}</b>`) : tile(label, '–', ''); };
     const f = k.follower || {};
+    const fTitle = k.prevRange ? ` title="${esc(`${L.prev}＝${k.prevRange.s}〜${k.prevRange.e}`)}"` : '';
     return [
-      tile('フォロワー', k.followerNow == null ? '–' : `${fmt(k.followerNow)}人`, f.last7 == null ? 'この拡張機能の記録が7日分たまると、増え方が出ます' : `直近7日 <b class="${cls(f.last7, f.prev7)}">${delta(f.last7)}</b>　前の7日 ${delta(f.prev7)}`),
-      m('pv', 'ページビュー（直近7日・今日は途中）'), m('like', 'スキ（直近7日）'), m('comment', 'コメント（直近7日）'),
+      tile('フォロワー', k.followerNow == null ? '–' : `${fmt(k.followerNow)}人`, f.cur == null ? 'この拡張機能の記録が2日分たまると、増え方が出ます'
+        : f.since ? `${esc(L.cur)} <b class="${cls(f.cur, 0)}">${delta(f.cur)}</b>（記録を始めた ${Number(f.since.slice(5, 7))}/${Number(f.since.slice(8, 10))} から）`
+        : `<span${fTitle}>${esc(L.cur)} <b class="${cls(f.cur, f.prev)}">${delta(f.cur)}</b>　${esc(L.prev)} ${delta(f.prev)}</span>`),
+      m('pv', 'ページビュー'), m('like', 'スキ'), m('comment', 'コメント'),
     ].join('');
   }
 
@@ -172,7 +177,10 @@ const PenQuickView = (() => {
   /** 月ごとは1年前からの記録（フォロワー数）が要る。読み込んでいなければ読んでから描き直す */
   function ensureSnaps(kind) {
     if (typeof PenData === 'undefined' || !PenData.ensureFrom || !Q.quick || !Q.quick[kind] || !Q.quick[kind].points.length) return;
-    const from = C.addDays(Q.quick[kind].points[0].s, -1);
+    // 1.2.1：いまの数字のフォロワーは「前の同じ長さ」も比べるので、その前の日から読む
+    const pts = Q.quick[kind].points, s = pts[0].s, e = pts[pts.length - 1].e;
+    const len = Math.round((Date.parse(`${e}T00:00:00Z`) - Date.parse(`${s}T00:00:00Z`)) / 864e5) + 1;
+    const from = C.addDays(s, -len - 1);
     if (PenData.hasFrom(from)) return;
     PenData.ensureFrom(from).then((loaded) => { if (loaded) draw(); }, () => {});
   }
@@ -185,17 +193,17 @@ const PenQuickView = (() => {
     const q = Q.quick;
     const meta = q ? `noteの集計 ${q.lastUpdatedAt ? fmtDateTime(q.lastUpdatedAt) : '–'} 時点・${fmtDateTime(q.at)} に読みました` : '';
     const off = S.settings && S.settings.quickRecord === false;
-    const head = `<div class="q-head"><h2>ひと目で見る <span class="meta">${esc(meta)}</span></h2><button type="button" class="btn small" data-action="quick-run" title="noteのダッシュボードの集計を読み直します（問い合わせ4回）">今すぐ読み込む</button></div>`;
+    const head = `<div class="q-head"><h2>ひと目で見る <span class="meta">${esc(meta)}</span></h2><button type="button" class="btn small" data-action="quick-run" title="noteのダッシュボードの集計を読み直します（問い合わせ5回）">今すぐ読み込む</button></div>`;
     if (!q) {
       el.innerHTML = `${head}<div class="card q-empty"><p>${off ? '設定の「noteから記録する」で「ひと目の画面のために、noteのダッシュボードの集計を読む」がOFFなので、読んでいません。' : 'noteのダッシュボードの集計を、まだ読んでいません。noteにログインした状態で note.com を開くと、数秒で読み込みます（毎日の記録より先に読みます）。'}</p></div>`;
       return;
     }
     ensureSnaps(kind);
     el.innerHTML = `${head}
-      <div class="q-kpis">${kpiHtml()}</div>
+      <div class="q-kpis">${kpiHtml(kind)}</div>
       <div class="card q-period"><span class="pb-label">期間</span><div class="seg" role="group" aria-label="ひと目の画面の期間">${KINDS.map(([k, label]) => `<button type="button" data-qperiod="${k}" aria-pressed="${k === kind}">${label}</button>`).join('')}</div>
         <span class="meta">読み込んである数字から描くので、押すとすぐ切り替わります（通信なし）</span></div>
-      <p class="meta q-sub">${kind === 'day' ? '直近28日。今日の分は途中です。' : kind === 'week' ? '直近13週（今日までの7日ずつ。いちばん古い週は途中から）。' : '直近12か月。クリック率はその月のページビュー÷インプレッション（古い記事も含みます）。今月の分は途中です。'}数字はnoteのダッシュボードの集計で、下の「くわしく」（この拡張機能の毎日の記録）と少しずれることがあります。</p>
+      <p class="meta q-sub">${kind === 'day' ? '直近28日。今日の分は途中です。' : kind === 'week' ? '直近13週（今日までの7日ずつ。いちばん古い週は途中から）。' : '直近12か月。クリック率はその月のページビュー÷インプレッション（古い記事も含みます）。今月の分は途中です。'}上のいまの数字は、この期間の合計を、その前の同じ長さの期間と比べています。数字はnoteのダッシュボードの集計で、下の「くわしく」（この拡張機能の毎日の記録）と少しずれることがあります。</p>
       <div class="q-grid">${gridHtml(kind)}</div>
       ${notesHtml()}${magsHtml()}
       <h2 class="q-more">くわしく <span class="meta">この拡張機能の毎日の記録から</span></h2>`;

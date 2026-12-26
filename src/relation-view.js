@@ -30,10 +30,10 @@ const PenRelationView = (() => {
   const profUrl = (u) => (u && /^[A-Za-z0-9_]+$/.test(u) ? `https://note.com/${u}` : '');
 
   async function load() {
-    const [arts, people, follow, followPeople, followLog, blockCheck, blockQueue, blockProgress, outLikes, outPeople, outComments] = await Promise.all(['relArticles', 'relPeople', 'follow', 'followPeople', 'followLog', 'blockCheck', 'blockQueue', 'blockProgress', 'outLikes', 'outPeople', 'outComments'].map((k) => NDB.kvGet(k, null)));
+    const [arts, people, follow, followPeople, followLog, blockCheck, blockQueue, blockProgress, outLikes, outPeople, outComments, myIcon] = await Promise.all(['relArticles', 'relPeople', 'follow', 'followPeople', 'followLog', 'blockCheck', 'blockQueue', 'blockProgress', 'outLikes', 'outPeople', 'outComments', 'myIcon'].map((k) => NDB.kvGet(k, null)));
     const acc = S.me && S.me.urlname ? String(S.me.urlname).toLowerCase() : '';
     C.syncNames(followPeople, people, outPeople); // 名前とアイコンは、いちばん新しく見たもの
-    Object.assign(R, { arts: arts || {}, people: people || {}, follow: follow && (!acc || String(follow.urlname).toLowerCase() === acc) ? follow : null, followPeople: followPeople || {}, followLog: followLog || [], blockCheck: blockCheck || {}, blockQueue, blockProgress, outLikes: outLikes && (!acc || String(outLikes.urlname).toLowerCase() === acc) ? outLikes : null, outPeople: outPeople || {}, outComments: outComments || {} });
+    Object.assign(R, { arts: arts || {}, people: people || {}, follow: follow && (!acc || String(follow.urlname).toLowerCase() === acc) ? follow : null, followPeople: followPeople || {}, followLog: followLog || [], blockCheck: blockCheck || {}, blockQueue, blockProgress, outLikes: outLikes && (!acc || String(outLikes.urlname).toLowerCase() === acc) ? outLikes : null, outPeople: outPeople || {}, outComments: outComments || {}, myIcon: myIcon || null });
   }
 
   async function render() {
@@ -195,7 +195,7 @@ const PenRelationView = (() => {
     const from = span === '0' ? '' : (() => { const t = new Date(`${today}T00:00:00Z`); t.setUTCDate(t.getUTCDate() - Number(span) + 1); return t.toISOString().slice(0, 10); })();
     if (!Object.keys(R.arts).length) { penToast('まだ記録がありません。先に、いちばん上の「記録する」で記録してください。'); return null; }
     const l = latest();
-    const j = C.exportJson({ me: { urlname: (S.me && S.me.urlname) || '', id: S.me && S.me.id }, relArticles: R.arts, relPeople: R.people, items: l ? l.items : [], follow: R.follow, followPeople: R.followPeople, followLog: R.followLog, from, to: today, today, blocked: bmode(), blockCheck: R.blockCheck });
+    const j = C.exportJson({ me: { urlname: (S.me && S.me.urlname) || '', id: S.me && S.me.id, name: (S.me && S.me.nickname) || '' }, myIcon: R.myIcon, relArticles: R.arts, relPeople: R.people, items: l ? l.items : [], follow: R.follow, followPeople: R.followPeople, followLog: R.followLog, from, to: today, today, blocked: bmode(), blockCheck: R.blockCheck });
     if (!($('#relExportOut') || {}).checked) return j;
     if (!R.outLikes) { penToast('自分からのスキ・コメントの記録がまだありません。先に、いちばん上の「記録する」で「自分からのスキ」を記録するか、「自分からのスキ・コメントも含める」の印を外してください。'); return null; }
     const bs = C.blockedSet(R.arts, R.people, R.blockCheck);

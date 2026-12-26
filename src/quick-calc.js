@@ -124,23 +124,46 @@ const PenQuickCalc = (() => {
     return { first: at(first), last: at(last), firstLabel: sh.labels[first], lastLabel: sh.labels[last] };
   }
 
-  /* ---------- いまの数字 ---------- */
-  const sumRange = (a, from, to) => a.slice(Math.max(0, from), Math.max(0, to)).reduce((s, v) => s + num(v), 0);
+  /* ---------- いまの数字（1.2.1：選んでいる期間と連動） ---------- */
+  /** 画面に出す期間（quick-collect.js の rangeOf と同じ決め方）と、その前の同じ長さ */
+  function rangeOf(kind, today) {
+    if (kind === 'day') return { s: addDays(today, -27), e: today };
+    if (kind === 'week') return { s: addDays(today, -89), e: today };
+    const s0 = addDays(today, -364), y = +s0.slice(0, 4), m = +s0.slice(5, 7);
+    return { s: new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 10), e: today };
+  }
+  const daysOfRange = (r) => Math.round((toDate(r.e) - toDate(r.s)) / DAY) + 1;
+  function prevOf(r) { const len = daysOfRange(r); return { s: addDays(r.s, -len), e: addDays(r.s, -1) }; }
+  /** 期間の言い方（いまの数字の見出し・比べる相手） */
+  function rangeLabel(kind, r) {
+    if (kind === 'day') return { cur: '直近28日', prev: '前の28日' };
+    if (kind === 'week') return { cur: '直近13週', prev: '前の13週' };
+    return { cur: `直近12か月（${Number(r.s.slice(5, 7))}月〜）`, prev: '前の同じ期間' };
+  }
   /**
-   * 直近7日と前の7日（note の日ごとの集計。今日の分は途中）。フォロワーは Pen の記録から
-   * day：quick.day（生の形）、snaps：Pen の毎日の記録
+   * 選んでいる期間の合計と、その前の同じ長さの合計（note の集計。今日の分は途中）。フォロワーは Pen の記録から
+   * quick：kv 'quick'、kind：'day'・'week'・'month'、snaps：Pen の毎日の記録、today：日本時間の日付（無ければ quick.today）
+   * 前の期間の合計は quick.prev[kind]（期間が今の画面の前の期間と同じときだけ使う）
    */
-  function kpis(day, snaps) {
-    const out = {};
-    if (day && Array.isArray(day.points) && day.points.length) {
-      const n = day.points.length;
-      for (const k of ['pv', 'imp', 'like', 'comment']) {
-        const a = day[k] || [];
-        out[k] = { last7: sumRange(a, n - 7, n), prev7: n >= 14 ? sumRange(a, n - 14, n - 7) : null };
+  function kpis(quick, kind, snaps, today) {
+    const out = { kind };
+    const td = today || (quick && quick.today) || '';
+    const p = quick && quick[kind];
+    if (td && p && Array.isArray(p.points) && p.points.length) {
+      const sh = shape(p, kind, { today: td });
+      const r = { s: sh.points[0].s, e: sh.points[sh.points.length - 1].e };
+      const pr = prevOf(r);
+      const pv = quick.prev && quick.prev[kind];
+      const prevOk = !!pv && pv.s === pr.s && pv.e === pr.e;
+      Object.assign(out, { range: r, prevRange: pr, label: rangeLabel(kind, r) });
+      for (const k of ['pv', 'imp', 'like', 'comment']) out[k] = { cur: sh[k].reduce((s, v) => s + num(v), 0), prev: prevOk ? num(pv[k]) : null };
+      const fg = followerGains(snaps, [r, pr]);
+      out.follower = { cur: fg[0], prev: fg[1] };
+      // 期間の始まりより前の記録が無いとき（使い始めて日が浅い）は、期間の中のいちばん古い記録からの増え方（since にその日）
+      if (fg[0] == null) {
+        const inR = (snaps || []).filter((x) => x && typeof x.followerCount === 'number' && x.date >= r.s && x.date <= r.e).sort((a, b) => (a.date < b.date ? -1 : 1));
+        if (inR.length >= 2) out.follower = { cur: inR[inR.length - 1].followerCount - inR[0].followerCount, prev: null, since: inR[0].date };
       }
-      const last = day.points[n - 1], from7 = day.points[Math.max(0, n - 7)].s;
-      const fg = followerGains(snaps, [{ s: from7, e: last.e }, { s: addDays(from7, -7), e: addDays(from7, -1) }]);
-      out.follower = { last7: fg[0], prev7: fg[1] };
     }
     const withF = (snaps || []).filter((x) => x && typeof x.followerCount === 'number').sort((a, b) => (a.date < b.date ? -1 : 1));
     out.followerNow = withF.length ? withF[withF.length - 1].followerCount : null;
@@ -167,6 +190,6 @@ const PenQuickCalc = (() => {
   /** 保存してある quick が今の「記録するアカウント」のものか */
   const ownedBy = (quick, urlname) => !!quick && !!urlname && String(quick.urlname || '').toLowerCase() === String(urlname).toLowerCase();
 
-  return { REF_ORDER, REF_KEY, refBucket, refSeries, followerGains, postCounts, cumulative, shape, noteShare, kpis, median, notesTable, ownedBy, addDays, jstDay };
+  return { REF_ORDER, REF_KEY, refBucket, refSeries, followerGains, postCounts, cumulative, shape, noteShare, rangeOf, prevOf, rangeLabel, kpis, median, notesTable, ownedBy, addDays, jstDay };
 })();
 if (typeof module !== 'undefined') module.exports = PenQuickCalc;

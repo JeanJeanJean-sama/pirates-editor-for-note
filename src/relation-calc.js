@@ -324,9 +324,20 @@ var PenRelationCalc = (() => {
     return { ...V, nodes, total: list.length };
   }
 
+  /** ファイルの me（1.2.0：表示名とアイコンを足した） */
+  function meOf(me, myIcon) {
+    const m = me || {};
+    const urlname = String(m.urlname || '');
+    const name = typeof m.name === 'string' ? m.name.trim().slice(0, 100) : '';
+    const img = myIcon && typeof myIcon.img === 'string' ? myIcon.img : '';
+    const iconOk = !!urlname && !!myIcon && String(myIcon.urlname || '').toLowerCase() === urlname.toLowerCase() && /^https:\/\/assets\.st-note\.com\//.test(img);
+    return { ...(Number.isFinite(m.id) ? { id: m.id } : {}), urlname, ...(name ? { name } : {}), ...(iconOk ? { icon: img } : {}) };
+  }
+
   /**
    * Followverse に渡すファイル（kind: followverse-relations, v: 1）
-   * o：{ me:{ urlname, id }, relArticles, relPeople, items（毎日の記録の記事）, follow, followPeople, followLog, from, to, today, exportedAt }
+   * o：{ me:{ urlname, id, name }, myIcon（kv myIcon：{ urlname, img, at }）, relArticles, relPeople, items（毎日の記録の記事）, follow, followPeople, followLog, from, to, today, exportedAt }
+   * me：{ id, urlname, name, icon }（1.2.0 で name・icon を足した。v は 1 のまま）。icon は myIcon が同じアカウントで https://assets.st-note.com/ のときだけ、無ければ項目ごと省く
    * コメントの本文・自己紹介・記事の本文は入れない
    */
   function exportJson(o) {
@@ -370,13 +381,13 @@ var PenRelationCalc = (() => {
     return {
       app: "Pirates' Editor for note", kind: 'followverse-relations', v: 1,
       exportedAt: o.exportedAt || new Date().toISOString(),
-      me: { ...(Number.isFinite(o.me && o.me.id) ? { id: o.me.id } : {}), urlname: (o.me && o.me.urlname) || '' },
+      me: meOf(o.me, o.myIcon),
       range: { from: from || dates[0] || '', to: to || '', articles: articles.length, complete: articles.every((a) => a.complete) },
       blocked: mode, // ブロックした人の扱い（hide：入れていない・likes：スキだけ・all：入れて blocked: true の印）
       articles, people, events,
     };
   }
 
-  return { RECENT, V, BLOCKED_MODES, BLOCK_DAYS, BLOCK_SEC, blockedMode, ICON_OK, pid, day, publicItems, plan, person, mergeArticle, commentBlock, blockedSet, summarize, blockedList, blockTargets, blockEntry, blockMinutes, followMap, withRel, syncNames, timeline, followBins, rings, exportJson };
+  return { RECENT, V, BLOCKED_MODES, BLOCK_DAYS, BLOCK_SEC, blockedMode, ICON_OK, pid, day, publicItems, plan, person, mergeArticle, commentBlock, blockedSet, summarize, blockedList, blockTargets, blockEntry, blockMinutes, followMap, withRel, syncNames, timeline, followBins, rings, meOf, exportJson };
 })();
 if (typeof module !== 'undefined') module.exports = PenRelationCalc;

@@ -736,7 +736,7 @@
    * アカウントの確認のすぐ後、毎日の記録より先に読む（問い合わせ4回）。前に読んでから3時間たったとき・「今すぐ」のときだけ */
   const QUICK_EVERY_MS = 3 * 3600e3;
   const me0 = (state) => (state.me && state.me.urlname) || '';
-  const quickDue = (state, force) => force || state.quickForce || !state.quick || String(state.quick.urlname).toLowerCase() !== String(state.recordUrlname || me0(state)).toLowerCase() || Date.now() - (Date.parse(state.quick.at) || 0) > QUICK_EVERY_MS || state.quick.today !== jstToday();
+  const quickDue = (state, force) => force || state.quickForce || !state.quick || String(state.quick.urlname).toLowerCase() !== String(state.recordUrlname || me0(state)).toLowerCase() || Date.now() - (Date.parse(state.quick.at) || 0) > QUICK_EVERY_MS || state.quick.today !== jstToday() || !state.quick.hasPrev; // 1.2.1：前の期間の合計の無い古い記録は読み直す
   async function checkQuick(me) {
     if (typeof PenQuickCollect === 'undefined') return;
     const t0 = Date.now();

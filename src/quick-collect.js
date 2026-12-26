@@ -5,6 +5,7 @@
  *  ・日ごと（直近28日）・週ごと（直近90日。note が週ごとで返す）・月ごと（直近365日）の3回
  *    1回に「期間の合計・インプレッション・PV・スキ・コメントの点・どこから読まれたか」をまとめて聞く
  *  ・直近に公開した20本（直近28日の数字）を1回
+ *  ・いまの数字の比べる相手（1.2.1）：表示する3つの期間それぞれの「その前の同じ長さ」の合計（dashboardSummary だけ）を、まとめて1回
  *  ・マガジン（自分の一覧の公開情報。フォロワー数・記事数）は別に1日1回（readMagazines）
  * 2026/12/25 に本物で確かめた形：
  *  dashboardMetricChart の granularity は DAY・WEEK・MONTH。WEEK は最後の日で区切った7日ずつ（最初の週は途中から）。
@@ -45,6 +46,38 @@ const PenQuickCollect = (() => {
     week: (today) => ({ unit: 'CUSTOM', date: at0(addDays(today, -89)), endDate: at0(today) }),
     month: (today) => ({ unit: 'LAST_365_DAYS', date: at0(addDays(today, -364)), endDate: null }),
   };
+
+  /**
+   * いまの数字が比べる期間（1.2.1）。画面に出す期間（quick-calc.js の rangeOf と同じ決め方）と、その前の同じ長さ
+   *  日ごと：今日を含む28日、週ごと：今日を含む90日、月ごと：365日前の月の次の月の1日〜今日（グラフの12か月）
+   */
+  function rangeOf(kind, today) {
+    if (kind === 'day') return { s: addDays(today, -27), e: today };
+    if (kind === 'week') return { s: addDays(today, -89), e: today };
+    const s0 = addDays(today, -364), y = +s0.slice(0, 4), m = +s0.slice(5, 7);
+    return { s: new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 10), e: today };
+  }
+  function prevOf(r) {
+    const len = Math.round((Date.parse(`${r.e}T00:00:00Z`) - Date.parse(`${r.s}T00:00:00Z`)) / DAY) + 1;
+    return { s: addDays(r.s, -len), e: addDays(r.s, -1) };
+  }
+  const PREV_QUERY = `query PenQuickPrev($d1: Datetime!, $e1: Datetime, $d2: Datetime!, $e2: Datetime, $d3: Datetime!, $e3: Datetime) {
+    day: dashboardSummary(unit: CUSTOM, date: $d1, endDate: $e1) { metrics { impressionCount pageViewCount likeCount commentCount } }
+    week: dashboardSummary(unit: CUSTOM, date: $d2, endDate: $e2) { metrics { impressionCount pageViewCount likeCount commentCount } }
+    month: dashboardSummary(unit: CUSTOM, date: $d3, endDate: $e3) { metrics { impressionCount pageViewCount likeCount commentCount } }
+  }`;
+  async function readPrev(gql, today) {
+    const rs = { day: prevOf(rangeOf('day', today)), week: prevOf(rangeOf('week', today)), month: prevOf(rangeOf('month', today)) };
+    const v = { d1: at0(rs.day.s), e1: at0(rs.day.e), d2: at0(rs.week.s), e2: at0(rs.week.e), d3: at0(rs.month.s), e3: at0(rs.month.e) };
+    const d = await gql(PREV_QUERY, v);
+    const out = {};
+    for (const k of ['day', 'week', 'month']) {
+      const m = d && d[k] && d[k].metrics;
+      if (!m) continue;
+      out[k] = { s: rs[k].s, e: rs[k].e, imp: n0(m.impressionCount), pv: n0(m.pageViewCount), like: n0(m.likeCount), comment: n0(m.commentCount) };
+    }
+    return out;
+  }
 
   /** note の答え → 記録の形（数字と日付だけ。名前は流入元の名前だけ） */
   function normalize(d) {
@@ -90,6 +123,8 @@ const PenQuickCollect = (() => {
     }
     out.lastUpdatedAt = out.day.lastUpdatedAt;
     out.noRef = noRef;
+    // 比べる相手の合計（読めなくても、ほかの数字は記録する。画面は「前の期間 –」）
+    try { out.prev = await readPrev(gql, today); } catch (e) { if (String(e.message).includes('NOT_LOGGED_IN')) throw e; out.prev = {}; out.prevError = String(e.message).slice(0, 200); }
     const nd = await gql(NOTES_QUERY, { unit: 'LAST_28_DAYS', date: VARS.day(today).date, first: 20 });
     const edges = (nd && nd.c && nd.c.edges) || [];
     out.notes = edges.map((e) => {
@@ -121,6 +156,6 @@ const PenQuickCollect = (() => {
     return list.filter((m) => (seen.has(m.key) ? false : seen.add(m.key)));
   }
 
-  return { collect, readMagazines, normalize, VARS, periodQuery, NOTES_QUERY };
+  return { collect, readMagazines, normalize, VARS, periodQuery, NOTES_QUERY, PREV_QUERY, rangeOf, prevOf, readPrev };
 })();
 if (typeof module !== 'undefined') module.exports = PenQuickCollect;
