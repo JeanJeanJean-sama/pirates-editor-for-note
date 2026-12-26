@@ -233,6 +233,33 @@ function unitTests() {
   ok(!('icon' in C.meOf({ urlname: 'me', name: 'a' }, { urlname: 'other', img: ICON })), 'アイコンが別のアカウントのものなら入れない');
   ok(!('icon' in C.meOf({ urlname: 'me' }, { urlname: 'me', img: 'https://evil.example/a.png' })) && !('icon' in C.meOf({ urlname: 'me' }, { urlname: 'me', img: 'http://assets.st-note.com/a.png' })), 'アイコンが https://assets.st-note.com/ でなければ入れない');
   ok(JSON.stringify(C.meOf({ urlname: 'me' }, null)) === '{"urlname":"me"}' && !('name' in C.meOf({ urlname: 'me', name: '  ' }, null)), '名前・アイコンが無ければ項目ごと省く');
+
+  // 2026/12/26：follows（フォロー・フォロワーの全員。スキ・コメントが0回の人も。v は 1 のまま）
+  console.log('■ Followverse に渡すファイル：フォロー・フォロワーの全員（follows）');
+  const fw = { urlname: 'me', date: addDays(TODAY, -1), baseline: addDays(TODAY, -100), followers: ['5001', '7000', '7100'], followings: ['5001', '7200', '9999'], complete: { followers: true, followings: true } };
+  const fwp = {
+    5001: { id: '5001', urlname: 'User1', nickname: '人1', img: 'https://assets.st-note.com/production/uploads/images/5001.png', firstSeen: addDays(TODAY, -100) },
+    7000: { id: '7000', urlname: 'onlyfollower', nickname: 'フォロワーだけ', img: 'https://evil.example/7000.png', firstSeen: addDays(TODAY, -5) },
+    7100: { id: '7100', urlname: 'blockedfan', nickname: 'ブロックした人', img: '', firstSeen: addDays(TODAY, -50) },
+    7200: { id: '7200', urlname: 'iFollow', nickname: '', firstSeen: addDays(TODAY, -20) },
+    8000: { id: '8000', urlname: 'gone', nickname: '前にフォロワー', firstSeen: addDays(TODAY, -90) }, // 今の一覧にいない人は入れない
+    // 9999：一覧にいるが情報が無い人は入れない
+  };
+  const bc = { blockedfan: { urlname: 'blockedfan', nickname: 'ブロックした人', blocked: true, checkedAt: `${TODAY}T00:00:00Z` } };
+  const fx = (extra = {}) => C.exportJson({ me: { urlname: 'me' }, relArticles, relPeople, items: [], follow: fw, followPeople: fwp, followLog: [], today: TODAY, blockCheck: bc, ...extra });
+  const jf = fx({ blocked: 'hide' }), fp = (j, u) => j.follows.people.find((x) => x.urlname === u);
+  ok(jf.v === 1 && jf.follows && jf.follows.date === addDays(TODAY, -1) && jf.follows.complete === true, `follows の日付（一覧を記録した日）・最後まで読めた（${jf.follows && jf.follows.date}）`);
+  ok(JSON.stringify(fp(jf, 'User1')) === JSON.stringify({ id: 5001, urlname: 'User1', name: '人1', icon: fwp[5001].img, following: true, follower: true }), `相互の人は { id, urlname, name, icon, following, follower }（${JSON.stringify(fp(jf, 'User1'))}）`);
+  ok(fp(jf, 'onlyfollower') && fp(jf, 'onlyfollower').follower && !fp(jf, 'onlyfollower').following && !jf.people.some((x) => x.urlname === 'onlyfollower'), 'スキ・コメントが0回のフォロワーも follows に入る（people には入らない）');
+  ok(!('icon' in fp(jf, 'onlyfollower')) && !('icon' in fp(jf, 'iFollow')), 'アイコンは https://assets.st-note.com/ だけ。無い・ほかのアドレスは項目ごと省く');
+  ok(fp(jf, 'iFollow').following && !fp(jf, 'iFollow').follower && fp(jf, 'iFollow').name === 'iFollow', '自分がフォローしているだけの人（名前が無ければ note ID）');
+  ok(jf.follows.people.length === 3 && !fp(jf, 'gone') && !fp(jf, 'blockedfan'), `前のフォロワー・情報の無い人・ブロックした人（出さない）は入れない（${jf.follows.people.map((x) => x.urlname).join('・')}）`);
+  const jfl = fx({ blocked: 'likes' }), jfa = fx({ blocked: 'all' });
+  ok(fp(jfl, 'blockedfan') && fp(jfl, 'blockedfan').blocked === true && fp(jfa, 'blockedfan').blocked === true && !('blocked' in fp(jfa, 'User1')), 'ブロックした人：「スキだけ」「数える」では入れて blocked: true（people・できごとと同じ）');
+  ok(fx({ follow: { ...fw, complete: { followers: true, followings: false } } }).follows.complete === false && fx({ follow: { ...fw, complete: undefined } }).follows.complete === false, 'どちらかが途中までなら complete: false');
+  ok(!('follows' in fx({ follow: null })) && !('follows' in j30), 'つながりの記録が無ければ follows ごと省く');
+  ok(!('follows' in fx({ follow: { ...fw, urlname: 'someone' } })) && 'follows' in fx({ me: { urlname: 'ME' } }), '別のアカウントの一覧なら省く（大文字・小文字は区別しない）');
+  ok(!/firstSeen|followerCount|withdrawal|hasNote/.test(JSON.stringify(jf.follows)), 'フォロワー数などの記録は入れない');
 }
 
 /* ==================== Followverse へ渡す（計算） ==================== */
@@ -701,6 +728,10 @@ async function extTests() {
   ok(j.people.length === nPeople && j.people.every((p) => /^[A-Za-z0-9_]+$/.test(p.urlname) && (!p.icon || p.icon.startsWith('https://assets.st-note.com/'))), '人（note ID・アイコンの形）');
   ok(j.blocked === 'hide' && j.events.filter((e) => e.t === 'like').length === Object.values(arts).reduce((a, x) => a + x.likers.filter((l) => l.id !== 'user5').length, 0) && !j.events.some((e) => e.who === 'user5'), 'できごと（スキ）の数（ブロックした人の分は入れない）');
   ok(j.events.every((e) => !e.key || /^n[0-9a-z]+$/.test(e.key)) && !/コメントの本文|自己紹介|"profile"/.test(JSON.stringify(j)), '本文・自己紹介は入れない');
+  // 2026/12/26：follows（フォロー・フォロワーの全員）
+  const fk = await page.evaluate(async () => ({ follow: await NDB.kvGet('follow', null), fp: await NDB.kvGet('followPeople', {}) }));
+  const fIds = [...new Set([...(fk.follow.followings || []), ...(fk.follow.followers || [])])].filter((id) => fk.fp[id] && fk.fp[id].urlname && fk.fp[id].urlname.toLowerCase() !== 'user5');
+  ok(j.follows && j.follows.date === fk.follow.date && j.follows.complete === true && j.follows.people.length === fIds.length && j.follows.people.every((p) => /^[A-Za-z0-9_]+$/.test(p.urlname) && typeof p.following === 'boolean' && typeof p.follower === 'boolean' && (!p.icon || p.icon.startsWith('https://assets.st-note.com/'))), `フォロー・フォロワーの全員（follows ${j.follows && j.follows.people.length}人・${j.follows && j.follows.date}）`);
   await page.selectOption('#relSpan', '30');
   const [dl2] = await Promise.all([page.waitForEvent('download'), page.click('[data-action="rel-download"]')]);
   const j2 = JSON.parse(readFileSync(await dl2.path(), 'utf8'));
@@ -728,6 +759,7 @@ async function extTests() {
   const got = await fv.evaluate(() => window.first);
   ok(got && got.ok && got.data && got.data.kind === 'followverse-relations' && got.data.me.urlname === 'fake' && got.data.me.name === 'にせのアカウント' && /^https:\/\/assets\.st-note\.com\//.test(got.data.me.icon || '') && got.data.people.length === nPeople && got.data.blocked === 'hide', `中身を受け取れる（${got && got.ok ? got.data.people.length + '人' : JSON.stringify(got)}）`);
   ok(JSON.stringify(got.data.events) === JSON.stringify(j.events.filter(() => true)) || got.data.events.length === j.events.length, '⬇ ダウンロードと同じ中身（期間すべて・出さない）');
+  ok(JSON.stringify(got.data.follows) === JSON.stringify(j.follows), 'Followverse で開くときも follows が同じ');
   const again = await fv.evaluate(() => window.ask(window.handoff.ext, window.handoff.token));
   ok(again && !again.ok && again.error === 'none', `同じ合言葉で2回目は渡さない（${again && again.error}）`);
   ok(!(await page.evaluate(() => NDB.kvGet('fvHandoff', null))), '渡したら Pen の中の用意を消す');
