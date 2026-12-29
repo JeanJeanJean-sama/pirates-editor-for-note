@@ -177,6 +177,7 @@
     const items = [];
     let after = null;
     let statUpdatedAt = null;
+    let complete = false; // 一覧を最後まで読めたか（1.2.3。記事verse my pick に渡す complete に使う）
     for (let page = 0; page < 50; page++) {
       const v = vars(today);
       if (after) v.after = after;
@@ -192,14 +193,14 @@
           ...(noThumb ? {} : { eyecatch: thumbUrl(note) }),
         });
       }
-      if (!conn.pageInfo || !conn.pageInfo.hasNextPage) break;
+      if (!conn.pageInfo || !conn.pageInfo.hasNextPage) { complete = true; break; }
       after = conn.pageInfo.endCursor;
     }
-    return { today, items, statUpdatedAt };
+    return { today, items, statUpdatedAt, complete };
   }
 
   async function collectSnapshot(me) {
-    const { today, items, statUpdatedAt } = await fetchList();
+    const { today, items, statUpdatedAt, complete } = await fetchList();
     // ログインの印が古いと、エラーにならずに記事が0件で返る（2026/10/1 に本物で確かめた）。印を取り直しても0件なら、記録は作らない
     if (!items.length) throw new Error('記事一覧が空で返ってきたので、今日の記録はしませんでした（ログインの印を取り直しても0件でした。次にnoteを開いたときに、もう一度聞きます）');
     const sum = (k) => items.reduce((a, i) => a + i[k], 0);
@@ -211,6 +212,7 @@
       totals: { imp: sum('imp'), pv: sum('pv'), like: sum('like'), comment: sum('comment'), sales: sum('sales'), articles: items.length },
       items,
       via: 'custom', // v0.7.1：CUSTOM で取った印（項目を足すだけ）
+      listComplete: !!complete, // 1.2.3：記事の一覧を最後まで読めた印（項目を足すだけ。記事verse my pick に渡す complete）
     };
     const res = await send('SAVE_SNAPSHOT', { snapshot });
     // v1.0.0：おかしな答え（記事数が大きく減った・PV が減った）は記録しない（store.js の oddCheck）。次に開いたときにもう一度聞く

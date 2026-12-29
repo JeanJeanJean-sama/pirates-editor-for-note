@@ -454,6 +454,15 @@
           <button type="button" class="btn small" data-action="rel-download">⬇ ダウンロード</button>
         </div>
     </div>
+    <div class="card" id="mypickCard">
+        <div class="card-head"><h2>記事verse my pick（Followverse）</h2></div>
+        <p class="hint">Followverse の「記事verse my pick」（自分の記事だけを並べた公開のページ）を、Pen が記録している自分の記事の一覧から作ります。渡すのは、公開中の自分の記事の題名・公開日・スキの数・見出し画像と、本文を記録した記事の有料かどうか・ハッシュタグです（新しい順に1,000本まで）。本文・ビュー・売上・スキやコメントをくれた人・下書きは渡しません。</p>
+        <p class="hint">「my pick を作る」は、Followverse のページを開いて、このブラウザの中で直接渡します（Pen はサーバーに送りません。押してから2分のあいだに1回だけ渡せます）。<strong>受け取った一覧は、Followverse の画面で確かめてボタンを押すと、公開のページを作るために Followverse のサーバーに保存されます。</strong>「⬇ ダウンロード」は同じ中身を JSON のファイルにします。</p>
+        <div class="controls">
+          <button type="button" class="btn primary small" data-action="mypick-handoff">my pick を作る ↗</button>
+          <button type="button" class="btn small" data-action="mypick-download">⬇ ダウンロード</button>
+        </div>
+    </div>
   </section>
 
   <section id="tab-crew" class="tab" hidden>
@@ -711,6 +720,7 @@
 <script src="relation-calc.js"></script>
 <script src="relation-out.js"></script>
 <script src="relation-handoff.js"></script>
+<script src="article-export.js"></script>
 <script src="relation-view.js"></script>
 <script src="links-record.js"></script>
 </body>
