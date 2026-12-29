@@ -224,6 +224,43 @@ const PenRelationView = (() => {
     penToast(`⬇ 「${name}」をダウンロードしました（${fmt(j.people.length)}人・できごと ${fmt(j.events.length)}件${followsNote(j)}）。パソコンの「ダウンロード」フォルダに保存されています。`);
   }
 
+  /* ---------- 記事verse my pick（1.2.3。article-export.js） ---------- */
+  /** 渡す中身。作れないときはお知らせを出して null */
+  async function buildArticles() {
+    const l = latest();
+    // 「一覧を最後まで読めた印」（listComplete）は画面の読み込み（PenData の view）に無いので、記録そのものから読む
+    const [myIcon, bodies, rec] = await Promise.all([NDB.kvGet('myIcon', null), NDB.getAll('bodies'), l ? NDB.get('snapshots', l.date) : null]);
+    const snapshot = l && { date: l.date, account: l.account || '', listComplete: !!(rec && rec.listComplete), items: l.items };
+    const r = PenArticles.build({ me: S.me, myIcon, snapshot, bodies, today: jstTodayStr() });
+    if (!r.ok) { penToast(r.message); return null; }
+    return r;
+  }
+  /** お知らせに添える説明（何本・全部そろっているか） */
+  function articlesNote(r) {
+    const n = r.data.articles.length;
+    const why = { list: '前の版の記録か、記事の一覧を最後まで読めなかった記録です', old: '最新の記録が2日以上前です', skipped: '題名か公開日の分からない記事がありました', max: '1,000本を超えた分は入れていません', size: '大きすぎるので古い記事を外しました' };
+    const parts = [`${fmt(n)}本`, `有料かどうか・ハッシュタグは本文を記録した ${fmt(r.info.withBody)}本だけ`];
+    const tail = r.data.complete ? '' : `。全部の記事がそろっているかは分かりません（${r.info.reasons.map((k) => why[k]).filter(Boolean).join('・')}）。今日、note を開いて記録すると、そろうことがあります`;
+    return `${parts.join('・')}${tail}`;
+  }
+  async function mypickHandoff() {
+    const r = await buildArticles();
+    if (!r) return;
+    const res = await chrome.runtime.sendMessage({ type: 'FV_ARTICLES_OFFER', payload: { data: r.data } });
+    if (!res || !res.ok) return penToast(`記事verse my pick に渡す用意ができませんでした: ${res && res.error}`);
+    await chrome.tabs.create({ url: res.url });
+    penToast(`記事verse my pick のページを開きました。開いたページが2分以内に受け取ります（${articlesNote(r)}）。受け取れなかったときは、もう一度押してください。`);
+  }
+  async function mypickDownload() {
+    const r = await buildArticles();
+    if (!r) return;
+    const name = `pen-articles-${jstTodayStr()}.json`;
+    downloadBlob(name, new Blob([JSON.stringify(r.data, null, 1)], { type: 'application/json' }));
+    penToast(`⬇ 「${name}」をダウンロードしました（${articlesNote(r)}）。パソコンの「ダウンロード」フォルダに保存されています。`);
+  }
+  ACTIONS['mypick-handoff'] = mypickHandoff;
+  ACTIONS['mypick-download'] = mypickDownload;
+
   ACTIONS['rel-download'] = download;
   ACTIONS['rel-handoff'] = handoff;
   ACTIONS['block-run'] = () => blockStart(false);

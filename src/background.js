@@ -6,7 +6,7 @@
  *  ・未返信コメント数をアイコンのバッジに表示
  * note への通信はすべて content.js（note.com のページ内）で行い、ここでは行わない。
  * ============================================================ */
-importScripts('db.js', 'data.js', 'store.js', 'threads.js', 'follow-calc.js', 'relation-calc.js', 'relation-out.js', 'relation-handoff.js'); // 保存処理は store.js（Webアプリ版と共通）
+importScripts('db.js', 'data.js', 'store.js', 'threads.js', 'follow-calc.js', 'relation-calc.js', 'relation-out.js', 'relation-handoff.js', 'article-export.js'); // 保存処理は store.js（Webアプリ版と共通）
 
 chrome.action.onClicked.addListener(() => {
   chrome.tabs.create({ url: chrome.runtime.getURL('src/dashboard.html') });
@@ -32,16 +32,20 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
  * 画面で「Followverse で開く」を押してから2分以内・1回だけ、合言葉が合えば中身を返して消す */
 chrome.runtime.onMessageExternal.addListener((msg, sender, sendResponse) => {
   (async () => {
-    if (!msg || msg.type !== PenHandoff.TYPE) return { ok: false, error: 'type' };
+    // 1.2.3：PEN_RELATIONS_GET（スキ・コメントをくれた人）と PEN_ARTICLES_GET（記事verse my pick の記事の一覧）。合言葉と置き場所は種類ごとに分ける
+    const kind = msg && PenHandoff.kindOfType(msg.type);
+    if (!kind) return { ok: false, error: 'type' };
+    const K = PenHandoff.KINDS[kind];
     const origin = sender.origin || (sender.url ? new URL(sender.url).origin : '');
-    const pending = await NDB.kvGet('fvHandoff', null);
+    const pending = await NDB.kvGet(K.kv, null);
     const c = PenHandoff.check(pending, { origin, token: msg.token });
     if (!c.ok) {
-      if (c.error === 'expired') await NDB.kvSet('fvHandoff', null);
+      if (c.error === 'expired') await NDB.kvSet(K.kv, null);
       return c;
     }
-    await NDB.kvSet('fvHandoff', null); // 1回だけ
-    await PenStore.appendLog('info', `Followverse（${origin}）に、スキ・コメントをくれた人の記録を渡しました（${(pending.data.people || []).length}人）`);
+    await NDB.kvSet(K.kv, null); // 1回だけ
+    if (kind === 'articles') await PenStore.appendLog('info', `Followverse（${origin}）の記事verse my pick に、自分の記事の一覧を渡しました（${(pending.data.articles || []).length}本）`);
+    else await PenStore.appendLog('info', `Followverse（${origin}）に、スキ・コメントをくれた人の記録を渡しました（${(pending.data.people || []).length}人）`);
     return { ok: true, data: pending.data };
   })().then(sendResponse, (e) => sendResponse({ ok: false, error: String(e && e.message || e) }));
   return true;
@@ -174,6 +178,13 @@ async function handle(msg, sender) {
       const token = PenHandoff.makeToken();
       await NDB.kvSet('fvHandoff', { token, at: Date.now(), data: p.data });
       return { token, url: PenHandoff.openUrl(chrome.runtime.id, token) };
+    }
+    case 'FV_ARTICLES_OFFER': { // 1.2.3 画面の「my pick を作る」：記事の一覧と合言葉を置く（2分・1回だけ。置き場所は FV_OFFER と別）
+      const why = PenArticles.invalid(p && p.data);
+      if (why) throw new Error(`渡す中身の形が違います（${why}）`);
+      const token = PenHandoff.makeToken();
+      await NDB.kvSet(PenHandoff.KINDS.articles.kv, { token, at: Date.now(), data: p.data });
+      return { token, url: PenHandoff.openUrl(chrome.runtime.id, token, PenHandoff.URL_FV, 'articles') };
     }
     case 'REL_STOP': {
       const q = await NDB.kvGet('relQueue', null);
